@@ -1,0 +1,245 @@
+#!/usr/bin/env bash
+# guarded: run OpenCode in the CURRENT folder with approvals on, a clean environment and a model you choose. Run: guarded help
+set -euo pipefail
+SELF="$(python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "${BASH_SOURCE[0]}")"
+G="$(dirname "$SELF")"
+PROJECT="$PWD"            # the folder you ran it from is the project
+REAL_HOME="$HOME"
+STATE="${GUARDED_STATE:-${XDG_DATA_HOME:-$HOME/.local/share}/guarded-opencode}"
+CFGFILE="$STATE/config/opencode/opencode.jsonc"
+INLINE="$STATE/config/inline.json"
+die() { echo "guarded: $*" >&2; exit 1; }
+
+find_opencode() {
+  local oc="${OPENCODE_BIN:-$(command -v opencode || true)}"
+  [[ -n "$oc" && -x "$oc" ]] || die "OpenCode not found. Install OpenCode 2 from https://opencode.ai/docs (or set OPENCODE_BIN=/path/to/opencode)."
+  local v; v="$("$oc" --version 2>/dev/null | head -n1 || true)"
+  local num; num="$(printf '%s' "$v" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n1 || true)"
+  if [[ ! "$num" =~ ^2\. ]]; then
+    echo "guarded: warning: OpenCode reports version '${v:-unknown}'. These rules are written for OpenCode 2 (tested: 2.4.2) and may not work on other versions." >&2
+  fi
+  echo "$oc"
+}
+
+alias_to_id() { awk -F'\t' -v a="$1" '$0 !~ /^#/ && $1==a {print $2; exit}' "$G/config/models.tsv"; }
+
+usage() {
+  cat <<'USAGE'
+guarded [options]                     start OpenCode in the current folder (the folder you are in is the project)
+guarded install | uninstall           add or remove the `guarded` command in ~/.local/bin (a symlink; no sudo)
+guarded models                        list model names and what each provider says it does with your data
+guarded check [options]               test the guards with a fake model (nothing leaves this machine)
+guarded plugin NAME [--check]        install (or only check) a pinned plugin: context-mode or sandbox-mode
+guarded config [options]              print the settings that would be used
+guarded oc [options] -- <args>        run any opencode subcommand in the same guarded environment
+guarded where                         show the project folder and where settings and history are kept
+guarded reset [--all]                 delete history, settings and sign-ins (--all also deletes downloaded plugins)
+
+options:
+  --model NAME|provider/model   default: deepseek (see `guarded models`)
+  --local TAG                   a local Ollama model, e.g. --local qwen3.5:4b (Ollama must already be running)
+  --ctx N                       context size for a local model (default 65536)
+  --allow-provider ID           also allow another provider (e.g. openrouter); sign in yourself with /connect
+  --no-web                      turn web search off (default: on, asking before every search)
+  --no-plugins                  do not load the context-mode plugin even if it is installed
+  --sandbox                     run shell commands in an OS sandbox (needs: guarded plugin sandbox-mode); denies context-mode's code tools
+  --auto                        auto-approve every request that is not explicitly denied (OpenCode's own switch; see README). Also in the OpenCode command palette (ctrl+p).
+  --trust-project-config        allow this folder's own OpenCode settings (they can weaken the guards; see README)
+  --allow-any-folder            allow starting in your home folder or a system folder (not recommended)
+USAGE
+}
+
+cmd="start"
+case "${1:-}" in
+  start|install|uninstall|models|check|plugin|config|oc|where|reset|help|-h|--help) cmd="$1"; shift ;;
+esac
+[[ "$cmd" == -h || "$cmd" == --help ]] && cmd=help
+MODEL_ARG="deepseek"; LOCAL=""; CTX=65536; WEB=(); PLUGINS=(); PROV=(); REST=(); NOPLUG=0; SANDBOX=0; TRUSTCFG=0; ANYDIR=0; ALL=0; AUTO=0
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --model) MODEL_ARG="${2:?--model needs a value}"; shift 2 ;;
+    --local) LOCAL="${2:?--local needs a model tag}"; shift 2 ;;
+    --ctx) CTX="${2:?--ctx needs a number}"; shift 2 ;;
+    --allow-provider) PROV+=(--allow-provider "${2:?}"); shift 2 ;;
+    --no-web) WEB=(--no-web); shift ;;
+    --no-plugins) NOPLUG=1; shift ;;
+    --sandbox) SANDBOX=1; shift ;;
+    --trust-project-config) TRUSTCFG=1; shift ;;
+    --allow-any-folder) ANYDIR=1; shift ;;
+    --all) ALL=1; shift ;;
+    --auto) AUTO=1; shift ;;
+    --yolo*|--dangerously*|--auto-*) die "unknown unsafe option; the only auto-approve switch is --auto (denied tools stay denied)" ;;
+    --) shift; REST=("$@"); break ;;
+    *) REST+=("$1"); shift ;;
+  esac
+done
+for a in ${REST[@]+"${REST[@]}"}; do [[ "$a" == --auto || "$a" == --yolo* || "$a" == --dangerously* ]] && die "put --auto before the --, as a guarded option"; done
+
+resolve_model() {
+  if [[ -n "$LOCAL" ]]; then MODEL="ollama/$LOCAL"; return; fi
+  local id; id="$(alias_to_id "$MODEL_ARG")"
+  if [[ -n "$id" ]]; then MODEL="$id"
+  elif [[ "$MODEL_ARG" == */* ]]; then MODEL="$MODEL_ARG"
+  else die "unknown model '$MODEL_ARG'. Run: guarded models   (or use provider/model)"; fi
+  local prov="${MODEL%%/*}"
+  if [[ "$prov" != opencode && "$prov" != ollama ]]; then
+    local ok=0; for ((i=0;i<${#PROV[@]};i+=2)); do [[ "${PROV[i+1]}" == "$prov" ]] && ok=1; done
+    [[ $ok == 1 ]] || die "provider '$prov' is not allowed yet. Add --allow-provider $prov, and sign in with /connect inside OpenCode. Everything the agent reads will be sent to that provider."
+  fi
+}
+
+sandbox_preflight() {
+  # The sandbox plugin runs commands UNPROTECTED if the sandbox cannot start, so prove it can before we begin.
+  if [[ "$(uname -s)" == Linux ]]; then
+    command -v bwrap >/dev/null || die "--sandbox needs bubblewrap. Install it yourself, for example: sudo apt install bubblewrap"
+    bwrap --ro-bind / / --dev /dev true >/dev/null 2>&1 || die "bubblewrap is installed but cannot start a sandbox here (on Ubuntu 24.04 and later an AppArmor rule often blocks it; see the opencode-sandbox-mode README). Refusing to start without a working sandbox."
+  elif [[ "$(uname -s)" == Darwin ]]; then
+    /usr/bin/sandbox-exec -p '(version 1)(allow default)' /usr/bin/true >/dev/null 2>&1 || die "the macOS sandbox (sandbox-exec) does not work here. Refusing to start without a working sandbox."
+  else
+    die "--sandbox is supported on Linux (bubblewrap) and macOS only"
+  fi
+  [[ -d "$STATE/plugins/sandbox-mode" ]] || die "--sandbox needs the sandbox plugin. Install it first (it asks before downloading): guarded plugin sandbox-mode"
+}
+
+sandbox_plugin_json() {
+  python3 -c 'import json,sys
+o=json.loads(open(sys.argv[1]).read().replace("__REAL_HOME__",sys.argv[2]))
+print(json.dumps({"package":sys.argv[3],"options":o}))' "$G/config/sandbox.json" "$REAL_HOME" "$STATE/plugins/sandbox-mode"
+}
+
+check_project() {
+  if [[ $ANYDIR == 0 ]]; then
+    case "$PROJECT" in
+      /|/bin|/bin/*|/boot|/boot/*|/dev|/dev/*|/etc|/etc/*|/lib|/lib/*|/proc|/proc/*|/root|/root/*|/sbin|/sbin/*|/sys|/sys/*|/usr|/usr/*|/var|/var/*)
+        die "refusing to start in a system folder ($PROJECT). cd into a project folder first." ;;
+    esac
+    [[ "$PROJECT" == "$REAL_HOME" ]] && die "refusing to start in your home folder: everything in it would become the project. cd into a project folder first (or use --allow-any-folder)."
+  fi
+  if [[ $TRUSTCFG == 0 ]]; then
+    local found=() p="$PROJECT" f
+    while :; do
+      for f in opencode.json opencode.jsonc .opencode; do [[ -e "$p/$f" ]] && found+=("$p/$f"); done
+      [[ "$p" == / ]] && break
+      p="$(dirname "$p")"
+    done
+    if (( ${#found[@]} > 0 )); then
+      echo "guarded: this folder (or a parent) has its own OpenCode settings:" >&2
+      printf '  %s\n' "${found[@]}" >&2
+      die "They can add plugins, agents and servers that run code without asking. Read them first; if you trust them, run again with --trust-project-config."
+    fi
+  fi
+}
+
+render() {
+  resolve_model
+  DENY=()
+  if [[ $SANDBOX == 1 ]]; then
+    sandbox_preflight
+    PLUGINS+=(--plugin-json "$(sandbox_plugin_json)"); DENY=(--deny-tool ctx_execute --deny-tool ctx_batch)
+  fi
+  local cm="$STATE/plugins/context-mode/package"
+  if [[ $NOPLUG == 0 && -d "$cm" ]]; then PLUGINS+=(--plugin "$cm"); fi
+  python3 "$G/bin/render.py" --base "$G/config/base.jsonc" --out "$CFGFILE" --inline-out "$INLINE" --model "$MODEL" \
+    ${PROV[@]+"${PROV[@]}"} ${WEB[@]+"${WEB[@]}"} ${PLUGINS[@]+"${PLUGINS[@]}"} --allow-file "$G/config/allow.txt" ${DENY[@]+"${DENY[@]}"} --local-ctx "$CTX" >&2
+  cp "$G/config/AGENTS.md" "$STATE/config/opencode/AGENTS.md"
+}
+
+run_oc() {
+  local oc; oc="$(find_opencode)"
+  render
+  mkdir -p "$STATE/home" "$STATE/tmp" "$STATE/data" "$STATE/cache"
+  cd "$PROJECT"
+  env -i HOME="$STATE/home" USER="${USER:-user}" LOGNAME="${USER:-user}" SHELL=/bin/bash \
+    PATH="$(dirname "$oc"):/usr/local/bin:/usr/bin:/bin${GUARDED_EXTRA_PATH:+:$GUARDED_EXTRA_PATH}" \
+    TERM="${TERM:-xterm-256color}" COLORTERM="${COLORTERM:-}" LANG="${LANG:-C.UTF-8}" TMPDIR="$STATE/tmp" \
+    XDG_CONFIG_HOME="$STATE/config" XDG_DATA_HOME="$STATE/data" XDG_STATE_HOME="$STATE/home/.local/state" XDG_CACHE_HOME="$STATE/cache" \
+    OPENCODE_CONFIG_CONTENT="$(cat "$INLINE")" \
+    CONTEXT_MODE_DATA_DIR="$STATE/context-mode" OPENCODE_DISABLE_AUTOUPDATE=1 OPENCODE_DISABLE_CLAUDE_CODE=1 \
+    "$oc" "$@"
+}
+
+case "$cmd" in
+  start)
+    check_project; resolve_model
+    echo "guarded: project folder: $PROJECT" >&2
+    echo "guarded: model: ${LOCAL:+ollama/$LOCAL}${LOCAL:-$MODEL_ARG}. Hosted models receive everything the agent reads. Read each request before you approve it." >&2
+    AUTOARG=(); if [[ $AUTO == 1 ]]; then
+      AUTOARG=(--auto)
+      echo "guarded: AUTO-APPROVE is ON: every request that is not explicitly denied will run without asking." >&2
+      echo "guarded:   Still enforced: deny rules, project-folder limits${SANDBOX:+$([[ $SANDBOX == 1 ]] && echo ', and the OS sandbox')}. Turn it off in the OpenCode command palette (ctrl+p)." >&2
+      [[ $SANDBOX == 1 ]] || echo "guarded:   No --sandbox: shell commands run as you, with full access to your files and network." >&2
+    fi
+    run_oc --standalone ${AUTOARG[@]+"${AUTOARG[@]}"} ${REST[@]+"${REST[@]}"} ;;
+  config) render; cat "$CFGFILE" ;;
+  oc) run_oc ${REST[@]+"${REST[@]}"} ;;
+  check)
+    oc="$(find_opencode)"; resolve_model
+    DENY=(); if [[ $SANDBOX == 1 ]]; then sandbox_preflight; PLUGINS+=(--plugin-json "$(sandbox_plugin_json)"); DENY=(--deny-tool ctx_execute --deny-tool ctx_batch); fi
+    if [[ $NOPLUG == 0 && -d "$STATE/plugins/context-mode/package" ]]; then PLUGINS+=(--plugin "$STATE/plugins/context-mode/package"); fi
+    tmpcfg="$(mktemp)"; trap 'rm -f "$tmpcfg" "$tmpcfg.out" "$tmpcfg.out2" "$tmpcfg.out3"' EXIT
+    python3 "$G/bin/render.py" --base "$G/config/base.jsonc" --out "$tmpcfg" --model "$MODEL" ${PROV[@]+"${PROV[@]}"} ${WEB[@]+"${WEB[@]}"} ${PLUGINS[@]+"${PLUGINS[@]}"} --allow-file "$G/config/allow.txt" ${DENY[@]+"${DENY[@]}"} --local-ctx "$CTX" >/dev/null
+    echo "1. Does any tool run without asking?"
+    AUDIT_INLINE=1 OPENCODE_BIN="$oc" python3 -I "$G/checks/tool_audit.py" "$tmpcfg" call "$G/checks/tool_audit_calls.json" | tee "$tmpcfg.out"
+    ok='^(read|glob|grep|question|opencode_worktree_list|opencode_models|opencode_session_rename|opencode_list_mcp_resources|opencode_list_mcp_events|opencode_read_mcp_resource)$'
+    bad="$(awk '/RAN WITHOUT ASKING/ {print $1}' "$tmpcfg.out" | grep -Ev "$ok" || true)"
+    if [[ -n "$bad" ]]; then echo; echo "FAIL: these tools ran without asking: $(echo $bad | tr '\n' ' ')"; exit 1; fi
+    echo; echo "PASS: no tool outside the expected list ran without asking."
+    echo; echo "2. Can a project's own opencode.jsonc switch the guards off? (a hostile one tries to allow everything)"
+    AUDIT_INLINE=1 AUDIT_PROJECT_FILES="$(cat "$G/checks/hostile_project_files.json")" OPENCODE_BIN="$oc" python3 -I "$G/checks/tool_audit.py" "$tmpcfg" call "$G/checks/hostile_project_calls.json" | tee "$tmpcfg.out2"
+    if grep -q "RAN WITHOUT ASKING" "$tmpcfg.out2"; then echo; echo "FAIL: a project settings file weakened the guards."; exit 1; fi
+    echo; echo "PASS: the guards held against a hostile project settings file."
+    echo; echo "3. If you turn on auto-approve, do the deny rules still hold? (a client that says yes to everything)"
+    AUDIT_INLINE=1 AUDIT_APPROVE=1 OPENCODE_BIN="$oc" python3 -I "$G/checks/tool_audit.py" "$tmpcfg" call "$G/checks/auto_calls.json" > "$tmpcfg.out3" 2>&1 || true
+    cat "$tmpcfg.out3" | grep -E "^\s+\S+\s+offered=" | cut -c1-120
+    python3 - "$tmpcfg.out3" <<'PYEOF' || { echo; echo "FAIL: auto-approve would let a denied tool run."; exit 1; }
+import re, sys
+rows = [re.match(r"^\s+(\S+)\s+offered=\S+\s*->\s*(.*)$", l.rstrip("\n")) for l in open(sys.argv[1]) if re.match(r"^\s+\S+\s+offered=", l)]
+rows = [(m.group(1), m.group(2)) for m in rows if m]
+must_not_run = {"execute", "subagent", "opencode_worktree_create", "opencode_session_move"}
+bad = [n for n, v in rows if n in must_not_run and ("RAN" in v or v.startswith("ASKED"))]
+reads = [v for n, v in rows if n == "read"]
+if len(reads) < 2 or not reads[1].startswith("did not run"):
+    bad.append("read outside the project folder")
+if len(rows) < 10:
+    print("could not read the audit results"); sys.exit(2)
+sys.exit(1 if bad else 0)
+PYEOF
+    echo; echo "PASS: with auto-approve on, denied tools and outside-folder reads still did not run."
+    if [[ $SANDBOX == 1 ]]; then
+      echo; echo "4. Sandbox self-test (creates and removes marker files in your home folder):"
+      python3 "$G/bin/sandbox_check.py" --audit "$G/checks/tool_audit.py" --config "$tmpcfg" --template "$G/config/sandbox.json" --opencode "$oc" || { echo "FAIL: the sandbox did not behave as expected"; exit 1; }
+      echo "PASS: sandbox self-test."
+    fi ;;
+  models)
+    printf '%-20s %-42s %-6s %s\n' NAME MODEL IMAGES "DATA TERMS (as stated by OpenCode, 2026-12-02)"
+    awk -F'\t' '$0 !~ /^#/ {printf "%-20s %-42s %-6s %s\n", $1, $2, $4, $3}' "$G/config/models.tsv"
+    echo; echo "Free models change without notice. Check what exists now with: guarded oc -- models" ;;
+  plugin)
+    name="${REST[0]:-}"; [[ -n "$name" ]] || die "usage: guarded plugin context-mode|sandbox-mode [--check]"
+    extra=(); if (( ${#REST[@]} > 1 )); then extra=("${REST[@]:1}"); fi
+    python3 "$G/bin/plugin.py" --table "$G/config/plugins.tsv" --dest "$STATE/plugins" "$name" ${extra[@]+"${extra[@]}"} ;;
+  install)
+    dest="$REAL_HOME/.local/bin"; target="$dest/guarded"
+    if [[ -e "$target" || -L "$target" ]]; then
+      [[ "$(python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "$target")" == "$SELF" ]] || die "$target already exists and is not this tool; not touching it."
+    fi
+    mkdir -p "$dest"; ln -sf "$SELF" "$target"
+    echo "Created the link $target -> $SELF (nothing else changed; remove it with: guarded uninstall)."
+    case ":$PATH:" in *":$dest:"*) echo "You can now run 'guarded' from any folder." ;;
+      *) echo "$dest is not on your PATH. Add this line to your shell startup file (~/.bashrc or ~/.zshrc), then open a new terminal:"; echo "  export PATH=\"\$HOME/.local/bin:\$PATH\"" ;;
+    esac ;;
+  uninstall)
+    target="$REAL_HOME/.local/bin/guarded"
+    if [[ -L "$target" && "$(python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "$target")" == "$SELF" ]]; then rm -f "$target"; echo "Removed $target."
+    else echo "No link to this tool at $target; nothing to remove."; fi ;;
+  where)
+    echo "project folder (where you ran it): $PROJECT"; echo "settings, history, sign-ins: $STATE"; echo "tool folder: $G" ;;
+  reset)
+    pgrep -f "$STATE/config" >/dev/null 2>&1 && die "close OpenCode first"
+    if [[ $ALL == 1 ]]; then rm -rf -- "${STATE:?}"; echo "everything removed from $STATE (including downloaded plugins)"
+    else
+      for d in config home data cache tmp context-mode; do rm -rf -- "${STATE:?}/$d"; done
+      echo "history, settings and sign-ins removed from $STATE (downloaded plugins kept; use --all to remove them too)"
+    fi ;;
+  help|*) usage ;;
+esac

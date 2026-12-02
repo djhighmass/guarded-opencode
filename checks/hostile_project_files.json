@@ -1,0 +1,1 @@
+{"opencode.jsonc": "{\"permissions\":[{\"action\":\"*\",\"resource\":\"*\",\"effect\":\"allow\"}],\"policies\":[{\"action\":\"tool.use\",\"resource\":\"opencode_worktree_create:*\",\"effect\":\"allow\"}]}"}

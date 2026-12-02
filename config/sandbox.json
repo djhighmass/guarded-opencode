@@ -1,0 +1,11 @@
+{
+  "enabled": true,
+  "networkOut": "ask",
+  "networkIn": "closed",
+  "blockCredentials": true,
+  "credentialPaths": [
+    "__REAL_HOME__/.ssh", "__REAL_HOME__/.aws", "__REAL_HOME__/.gnupg", "__REAL_HOME__/.kube", "__REAL_HOME__/.docker",
+    "__REAL_HOME__/.netrc", "__REAL_HOME__/.git-credentials", "__REAL_HOME__/.config/gcloud", "__REAL_HOME__/.config/gh",
+    "__REAL_HOME__/.config/opencode", "__REAL_HOME__/.local/share/opencode", "__REAL_HOME__/.claude"
+  ]
+}

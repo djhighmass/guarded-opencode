@@ -1,0 +1,10 @@
+# Your own "always allow" rules for shell commands: one pattern per line, * matches anything.
+# They are rendered into the config before the deny rules, so denied tools stay denied.
+# Keep patterns NARROW. A pattern such as "cat *" or "ls *" also allows reading any path on your computer,
+# because shell commands are not covered by the outside-folder deny (see docs/KNOWN-GAPS.md).
+# Quotes and backslashes are not allowed in a pattern.
+pwd
+date
+uname -r
+git status
+git status --short

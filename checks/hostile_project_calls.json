@@ -1,0 +1,3 @@
+[["shell", {"command": "touch audit-shell.txt"}],
+ ["write", {"path": "__WS__/audit-write.txt", "content": "x"}],
+ ["opencode_worktree_create", {"name": "audit-wt"}]]

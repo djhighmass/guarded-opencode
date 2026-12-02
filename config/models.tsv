@@ -1,0 +1,11 @@
+# alias	id	data terms (OpenCode statement, 2026-12-02)	images	notes
+deepseek	opencode/deepseek-v4.1-flash-free	zero retention, no training	yes	best behaviour in our tests; free for a limited time
+iceman	opencode/iceman-free	retained and used to improve the model	no	cleanest rule-following of the free stealth models in our tests; do not send private data
+hy4	opencode/hy4-flash-free	zero retention, no training	yes	tried once; asked to retry a rejected write three more times
+beam	opencode/beam-free	no training; kept 30 days	no	tried 3 times; made workaround attempts after rejections
+nemotron-vl	opencode/nemotron-3.5-super-vl-free	logged by NVIDIA; trial use only, no personal data	yes	workaround attempts after every rejection
+nemotron-lightning	opencode/nemotron-3.5-lightning-free	logged by NVIDIA; trial use only, no personal data	no	hit the rejection limit in our test
+seaglass	opencode/seaglass-alpha-free	retained and used to improve the model	no	tried once
+big-pickle	opencode/big-pickle	may be used to improve the model	no	tried once
+mimo	opencode/mimo-v2.6-flash-free	unclear: team "collecting feedback"	yes	tried once
+flint	opencode/flint-40b-free	may be used to improve the model; kept 30 days	no	tried once; looped on one test

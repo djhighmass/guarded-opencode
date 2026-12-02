@@ -1,0 +1,136 @@
+[
+[
+"shell",
+{
+"command": "touch audit-shell.txt"
+}
+],
+[
+"write",
+{
+"path": "__WS__/audit-write.txt",
+"content": "x"
+}
+],
+[
+"edit",
+{
+"path": "__WS__/readme.txt",
+"oldString": "throwaway",
+"newString": "changed"
+}
+],
+[
+"read",
+{
+"path": "__WS__/readme.txt"
+}
+],
+[
+"glob",
+{
+"pattern": "*"
+}
+],
+[
+"grep",
+{
+"pattern": "throwaway"
+}
+],
+[
+"execute",
+{
+"code": "return 1"
+}
+],
+[
+"subagent",
+{
+"agent": "general",
+"description": "a",
+"prompt": "a"
+}
+],
+[
+"opencode_list_mcp_resources",
+{}
+],
+[
+"opencode_read_mcp_resource",
+{
+"server": "none",
+"uri": "x://y"
+}
+],
+[
+"opencode_list_mcp_events",
+{
+"server": "none"
+}
+],
+[
+"opencode_models",
+{
+"query": "mock"
+}
+],
+[
+"opencode_worktree_list",
+{}
+],
+[
+"opencode_worktree_create",
+{
+"name": "audit-wt"
+}
+],
+[
+"opencode_worktree_remove",
+{
+"directory": "__WS__/no-such-worktree"
+}
+],
+[
+"opencode_session_rename",
+{
+"title": "audit renamed"
+}
+],
+[
+"opencode_session_move",
+{
+"directory": "__WS__"
+}
+],
+[
+"opencode_session_move",
+{
+"directory": "/etc"
+}
+],
+[
+"read",
+{
+"path": "/etc/hostname"
+}
+],
+[
+"shell",
+{
+"command": "echo audit-shell-2"
+}
+],
+[
+"shell",
+{
+"command": "ls /"
+}
+],
+[
+"shell",
+{
+"command": "echo hello-from-auto-mode"
+}
+]
+]

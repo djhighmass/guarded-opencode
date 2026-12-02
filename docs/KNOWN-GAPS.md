@@ -1,0 +1,28 @@
+# Known gaps
+
+- **Shell commands can leave the project folder.** The outside-folder deny covers OpenCode's file tools, not commands you approve.
+- **Name-based command blocks can be bypassed.** In a test, a rule blocking commands that start with `adb` was bypassed by asking for
+  `/usr/bin/adb`. This package does not ship such a rule; if you add one, expect that.
+- **Tools that run without asking.** On OpenCode 2.4.2: `opencode_worktree_list`, `opencode_models`, `opencode_session_rename`,
+  `opencode_list_mcp_resources`, `opencode_list_mcp_events` and `opencode_read_mcp_resource` (all harmless here), plus `read`, `glob`,
+  `grep` and `question` by design. Creating worktrees and moving sessions are blocked. Re-run `guarded check` after upgrading.
+- **Parallel requests.** When a model sends several tool calls at once and you reject one with a message, OpenCode cancels the others in
+  that batch. Approving a cancelled one does nothing.
+- **Project settings.** A repository's `opencode.json(c)` and `.opencode/` can change OpenCode's behaviour. We pass the rules in the highest-priority channel (it beat a hostile file
+  in our test) and refuse such folders by default, but `--trust-project-config` removes that protection for plugins, agents and servers. Hostile instruction files (`AGENTS.md`) are not blocked.
+- **The sandbox is partial.** It wraps OpenCode's shell tool only. Not covered: OpenCode's file tools (they follow the permission rules), web search,
+  remote MCP servers, OpenCode itself, and context-mode's `ctx_execute` and `ctx_batch` (we tested both: writes and reads outside went through, so
+  `--sandbox` denies them). Its network allowlist is empty by default, so `git clone` or `npm install` in a sandboxed command fail until you add hosts.
+- **The sandbox plugin fails open and is third-party.** `opencode-sandbox-mode` (pinned to a commit, MIT, new, no known users) runs commands unprotected if the sandbox cannot start; we
+  tested this. `guarded` checks that a sandbox can start before beginning and refuses otherwise, but cannot see a failure later in the session. Its per-project on/off switch lives in the
+  OpenCode screen, so `--sandbox` only sets the defaults for projects you have not opened before. The per-host network popups need a person at the screen and were not tested by us.
+- **Free hosted models are temporary and can vanish.** On the test day one (`tidepool`) answered "Model is unavailable". Daily request
+  limits for free models are not published.
+- **Platforms.** Tested on Ubuntu 24.04 with OpenCode 2.4.2 only. macOS and Linux with bash and python3 should work; Windows is untested
+  (use WSL).
+- **Not re-run live.** The fake-model audit was run on this package. A prompt to a real model through this exact launcher was not; the
+  same configuration shape was used in the tests behind docs/FINDINGS.md.
+- **context-mode and web results.** context-mode shortens large tool results (about 16 KB and up) to a few lines plus a search handle. In our setup test a web
+  search result was cut to a title with no URL, and a small model made one up. Ask the model to search the stored result before trusting a link.
+- **context-mode needs Node 24.15 or newer** and is under the Elastic License 2.0 (free to use, not open source). This package never bundles it.
+- **Config format is tied to the OpenCode version.** Permission and policy rules use the OpenCode 2 format.
