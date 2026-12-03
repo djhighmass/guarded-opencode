@@ -96,6 +96,11 @@ An `AGENTS.md` in your project is read by OpenCode as instructions. Anyone who w
 | Another provider (OpenRouter, ...) | `guarded --model openrouter/<id> --allow-provider openrouter`, then sign in with `/connect` inside OpenCode. You pay that provider, and it receives everything the agent reads. |
 | A local model (nothing leaves your machine) | Start Ollama yourself with `OLLAMA_CONTEXT_LENGTH=65536 ollama serve`, then `guarded --local qwen3.5:4b`. On a CPU-only laptop it is slow. |
 
+**Switching inside a session:** type `/models` in OpenCode and pick another free model. We checked that the picker lists only the free OpenCode
+models and that the switch takes effect (the status bar changed). Other providers do not appear until you start with `--allow-provider`. We did not
+re-run the guard tests after a switch, but the rules are set for the whole session and do not depend on the model. Check the data terms first: a switch
+can move what the agent has already read to a provider that keeps it.
+
 **Check the data terms before you choose a hosted model.** `deepseek` and `hy4` say they keep nothing and do not train on it. `iceman`, `seaglass` and
 `big-pickle` say they keep or use what you send; the NVIDIA `nemotron` models log it and say not to send personal data. These are the providers' own statements
 (OpenCode's documentation, 2026-12-02), not something we verified, and the free offers are temporary. Details: `docs/PRIVACY.md`.
