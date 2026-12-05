@@ -2,6 +2,11 @@
 
 - **Updates are not signed or checksummed.** `guarded update` fetches the latest release over https and shows a file list, but the files run the next time you start `guarded`, and
   `guarded check` runs them too, so it cannot detect a malicious release. You are trusting whoever can publish releases of this repository.
+- **`guarded update` limits.** (1) If an update is interrupted (power loss, Termux killed) the install can be part old, part new. It says so when it can, and `VERSION` is
+  written last so running `guarded update` again finishes the job, but nothing stops you starting `guarded` in between, and files are not flushed to disk before `VERSION` is written.
+  (2) It cannot tell your edits from the release's changes, so an edited `config/allow.txt` or `config/base.jsonc` is replaced (your copy is saved in `.update-backup/`).
+  (3) It asks GitHub's unauthenticated API for the latest release (60 requests an hour per address), so it can fail on a shared network address; try again later.
+  (4) `--check` exits 0 whether or not an update exists. (5) A git clone updates with `git pull` from `main`, not from releases.
 - **Shell commands can leave the project folder.** The outside-folder deny covers OpenCode's file tools, not commands you approve.
 - **Name-based command blocks can be bypassed.** In a test, a rule blocking commands that start with `adb` was bypassed by asking for
   `/usr/bin/adb`. This package does not ship such a rule; if you add one, expect that.
