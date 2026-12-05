@@ -12,10 +12,12 @@ die() { echo "guarded: $*" >&2; exit 1; }
 
 find_opencode() {
   local oc="${OPENCODE_BIN:-$(command -v opencode || true)}"
-  [[ -n "$oc" && -x "$oc" ]] || die "OpenCode not found. Install OpenCode 2 from https://opencode.ai/docs (or set OPENCODE_BIN=/path/to/opencode)."
+  [[ -n "$oc" && -x "$oc" ]] || die "OpenCode not found. Install OpenCode 2 with: curl -fsSL https://opencode.ai/v2/install | bash   (then open a new terminal; docs: https://opencode.ai/v2/docs). Or set OPENCODE_BIN=/path/to/opencode."
   local v; v="$("$oc" --version 2>/dev/null | head -n1 || true)"
   local num; num="$(printf '%s' "$v" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n1 || true)"
-  if [[ ! "$num" =~ ^2\. ]]; then
+  if [[ "$num" =~ ^1\. ]]; then
+    die "found OpenCode $num at $oc, but these rules need OpenCode 2. The usual installer (opencode.ai/install) installs version 1. Run: opencode upgrade --major   or   curl -fsSL https://opencode.ai/v2/install | bash   then open a new terminal."
+  elif [[ ! "$num" =~ ^2\. ]]; then
     echo "guarded: warning: OpenCode reports version '${v:-unknown}'. These rules are written for OpenCode 2 (tested: 2.4.2) and may not work on other versions." >&2
   fi
   echo "$oc"
