@@ -174,7 +174,7 @@ Nothing is written into your project folders by this tool.
 ## Update and uninstall
 - **Update OpenCode** the way its documentation says, then run `guarded check` again.
 - **Update this tool** with `guarded update`. It looks up the latest tagged release (like `v0.2.0`; it never follows the `main` branch), downloads it, lists every file that is new or different, and asks before it writes
-  anything (`guarded update --check` only lists). It never deletes files, never touches your settings, history, sign-ins or plugins, and never runs what it downloaded;
+  anything (`guarded update --check` only lists; `--yes` skips the question). It never deletes files, never touches your settings, history, sign-ins or plugins, and never runs what it downloaded;
   run `guarded check` afterwards. If you installed with `git clone`, it tells you to use `git pull` instead. You are trusting whoever can change the `main` branch here,
   as you did when you first downloaded it, so read what it lists.
 - **Uninstall:** `guarded uninstall` (removes the link), `guarded reset --all` (removes history and downloaded plugins), then delete this folder. It changed nothing else.
@@ -206,7 +206,7 @@ Nothing is written into your project folders by this tool.
 | `config/allow.txt` | your own narrow "always allow" shell patterns |
 | `config/sandbox.json` | options for the sandbox plugin (protected folders, network mode) |
 | `config/plugins.tsv` | pinned plugins: context-mode (checksum) and the sandbox plugin (commit) |
-| `checks/` | the fake-model audit and its test calls |
+| `checks/` | the fake-model audit and its test calls, and `update_test.py` (tests for `guarded update`) |
 | `docs/` | `GUARDS`, `REVIEWING`, `PRIVACY`, `KNOWN-GAPS`, `ALTERNATIVES`, `FINDINGS` |
 
 ## Contributing
