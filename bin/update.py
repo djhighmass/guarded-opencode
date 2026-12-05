@@ -19,7 +19,7 @@ What it does and does not do:
   it saves your current copy to .update-backup/<date-time>/ in this folder, so you can restore or re-apply your edit. Run `guarded check` afterwards.
 - A folder made with `git clone` is not touched: it tells you to run `git pull` instead.
 """
-import argparse, http.client, io, json, os, pathlib, re, shutil, sys, tarfile, tempfile, time, urllib.error, urllib.request, zlib
+import argparse, gzip, http.client, io, json, os, pathlib, re, shutil, sys, tarfile, tempfile, time, urllib.error, urllib.request, zlib
 
 REPO = "djhighmass/guarded-opencode"
 LATEST_API = f"https://api.github.com/repos/{REPO}/releases/latest"
@@ -83,8 +83,13 @@ def resolve_release():
 def read_tree(data):
     """Return {relative path: (bytes, executable)} from the tarball, or stop on anything unexpected."""
     files, top, total, members = {}, None, 0, 0
-    try:
-        tf = tarfile.open(fileobj=io.BytesIO(data), mode="r:gz")
+    try:   # bound the UNPACKED size first: tarfile reads some header blocks whole into memory before any check of ours can run
+        raw = gzip.GzipFile(fileobj=io.BytesIO(data)).read(MAX_UNPACKED + 4 * 1024 * 1024 + 1)
+        if len(raw) > MAX_UNPACKED + 4 * 1024 * 1024:
+            die("the download is larger than expected; refusing")
+        tf = tarfile.open(fileobj=io.BytesIO(raw), mode="r:")
+    except SystemExit:
+        raise
     except Exception as e:
         die(f"the download is not a valid archive: {e}")
     try:
@@ -109,6 +114,8 @@ def read_tree(data):
                 rel = "/".join(parts[1:])
                 if not rel or rel.startswith(("state/", ".git/")):
                     continue
+                if not rel.isprintable() or "\\" in rel:
+                    die(f"unsafe file name in the download: {rel!r}")   # a name with line breaks or escape codes could fake the list shown before you answer
                 total += m.size
                 if total > MAX_UNPACKED:
                     die("the download is larger than expected; refusing")
@@ -134,6 +141,7 @@ def check_destinations(root, changes):
     """Stop, before anything is written, if a file to replace (or the backup folder) is a link or would land outside this folder."""
     if (root / ".update-backup").is_symlink():
         die(".update-backup is a symbolic link, and I will not write backups through a link. Replace it with a regular folder (or remove it), then run guarded update again. Nothing was changed.")
+    root = root.resolve()
     for rel, _ in changes:
         dest = root / rel
         if dest.is_symlink():
@@ -157,13 +165,14 @@ def new_backup_dir(root):
 
 def apply_changes(root, files, changes):
     """Write the changed files. Returns the folder holding the saved copies of replaced files (or None if nothing was replaced)."""
+    root = root.resolve()
     check_destinations(root, changes)     # every destination is checked first, so a link cannot leave a half-updated install
     targets = [(rel, why, root / rel, *files[rel]) for rel, why in changes]
     targets.sort(key=lambda t: t[0] == "VERSION")   # VERSION last: it marks the update as complete
-    backup = None
+    backup, written = None, 0
     try:
         for rel, why, dest, _, _ in targets:        # save every file we are about to replace BEFORE replacing any
-            if why == "changed":
+            if dest.exists():                       # decided now, not at listing time: you may have created the file while the question was open
                 backup = backup or new_backup_dir(root)
                 (backup / rel).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(dest, backup / rel)
@@ -176,17 +185,21 @@ def apply_changes(root, files, changes):
                     f.write(data)
                 os.chmod(tmp, mode)
                 os.replace(tmp, dest)  # atomic: a running copy of the old file keeps working
+                written += 1
             finally:
                 pathlib.Path(tmp).unlink(missing_ok=True)
-    except OSError as e:
-        die(f"the update stopped partway: {e}. Some files may already be the new version, so run `guarded update` again before using guarded "
+    except (OSError, KeyboardInterrupt) as e:
+        what = repr(e) if isinstance(e, KeyboardInterrupt) else str(e)
+        if not written:
+            die(f"the update could not start: {what}. Nothing was changed." + (f" (Copies already saved are in {backup}.)" if backup else ""))
+        die(f"the update stopped partway: {what}. Some files are already the new version, so run `guarded update` again BEFORE using guarded "
             "(VERSION is written last, so it still shows the old version and the next run will finish the job)."
             + (f" Your previous copies of replaced files are in {backup}." if backup else ""))
     return backup
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(prog="guarded update", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(prog="guarded update", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter, allow_abbrev=False)
     ap.add_argument("--root", required=True, help=argparse.SUPPRESS)
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--yes", action="store_true")
@@ -220,11 +233,17 @@ def main(argv=None):
     if files["VERSION"][0].decode(errors="replace").strip() != version:
         die(f"this release is inconsistent (its VERSION file does not say {version}); nothing was changed")
 
-    changes = plan(root, files)
+    try:
+        changes = plan(root, files)
+    except OSError as e:
+        die(f"could not compare with the installed files: {e}. Nothing was changed.")
     if not changes:
         print("Already up to date.")
         return
-    check_destinations(root, changes)
+    try:
+        check_destinations(root, changes)
+    except OSError as e:
+        die(f"could not check the destinations: {e}. Nothing was changed.")
     print(f"\n{len(changes)} file(s) would be written inside {root}:")
     for rel, why in changes:
         print(f"  {why:8} {rel}")
@@ -236,7 +255,11 @@ def main(argv=None):
     if not a.yes:
         if not sys.stdin.isatty():
             die("not a terminal, so I cannot ask. Re-run with --yes if you want it applied.")
-        if input("Apply these changes? [y/N] ").strip().lower() not in ("y", "yes"):
+        try:
+            answer = input("Apply these changes? [y/N] ").strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            answer = ""
+        if answer not in ("y", "yes"):
             print("Cancelled. Nothing was changed.")
             return
     backup = apply_changes(root, files, changes)

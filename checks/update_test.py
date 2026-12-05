@@ -50,7 +50,7 @@ def check(name, ok, detail=""):
 
 def installed(version="0.1.0", **extra):
     """A temporary 'installed' folder holding an older release."""
-    d = pathlib.Path(tempfile.mkdtemp())
+    d = pathlib.Path(tempfile.mkdtemp()).resolve()
     for name, data in {**REQ, "VERSION": version.encode() + b"\n", **extra}.items():
         (d / name).parent.mkdir(parents=True, exist_ok=True)
         (d / name).write_bytes(data)
@@ -248,6 +248,48 @@ finally:
     pathlib.Path.mkdir = real_mkdir
     update.time.strftime = real_strftime
 check("a backup folder lost to a racing run is not reused", got.name == "20260101-000001-2" and got.is_dir(), got.name)
+
+# --- file names that could fake the list, and the interactive prompt ---
+check("refused: a file name with a line break", dies(update.read_tree, archive({**REQ, "docs/x\n  changed  guarded": b"x"})) is not None)
+check("refused: a file name with an escape code", dies(update.read_tree, archive({**REQ, "docs/x\x1b[1A": b"x"})) is not None)
+big = archive({**REQ, "docs/big.txt": b"0" * (update.MAX_UNPACKED + 1024)})
+check("refused: a download that unpacks to far too much", (dies(update.read_tree, big) or "").startswith("guarded update:"))
+root = installed()
+real_replace2 = update.os.replace
+def interrupted(src, dst):
+    raise KeyboardInterrupt()
+update.os.replace = interrupted
+try:
+    msg, _ = run_main(root, new)
+finally:
+    update.os.replace = real_replace2
+check("an interrupt before anything was replaced says nothing was changed", msg is not None and "Nothing was changed" in msg and (root / "VERSION").read_text() == "0.1.0\n", msg)
+root = installed()
+count = [0]
+def interrupted_second(src, dst):
+    count[0] += 1
+    if count[0] == 2:
+        raise KeyboardInterrupt()
+    return real_replace2(src, dst)
+update.os.replace = interrupted_second
+try:
+    msg, _ = run_main(root, new)
+finally:
+    update.os.replace = real_replace2
+check("an interrupt partway gives the run-it-again advice", msg is not None and "stopped partway" in msg and "again" in msg and (root / "VERSION").read_text() == "0.1.0\n", msg)
+root = installed(**{"config/allow.txt": b"x\n"})
+upd = update.read_tree(archive({**REQ, "config/allow.txt": b"y\n"}))
+stale = [("config/allow.txt", "new")]       # listed as new, but the file exists by the time we write
+b = update.apply_changes(root, upd, stale)
+check("a file that appeared after the list was shown is still backed up", b is not None and (b / "config/allow.txt").read_bytes() == b"x\n")
+import subprocess
+launcher = pathlib.Path(update.__file__).resolve().parent.parent / "guarded"
+decoy = pathlib.Path(tempfile.mkdtemp()).resolve()
+(decoy / ".git").mkdir()      # a decoy that looks like a git clone, so the updater only prints which folder it would use
+res = subprocess.run([str(launcher), "update", "--root", str(decoy), "--check"], capture_output=True, text=True, timeout=60)
+check("the launcher always uses its own folder, whatever --root is passed", str(decoy) not in res.stdout + res.stderr and str(launcher.parent) in res.stdout + res.stderr, res.stdout + res.stderr)
+msg2, _ = run_main(installed(), new, tty=True, answer="")
+check("an empty answer at the prompt cancels", msg2 is None)
 
 # --- file modes: only a missing exec bit on an executable counts, and other modes are kept ---
 root = installed("0.2.0")
