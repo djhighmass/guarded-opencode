@@ -34,13 +34,24 @@ def die(msg):
     sys.exit(f"guarded update: {msg}")
 
 
+class HttpsOnlyRedirects(urllib.request.HTTPRedirectHandler):
+    """Refuse a redirect to anything but https BEFORE it is requested, so nothing is ever sent in clear text."""
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not newurl.startswith("https://"):
+            raise urllib.error.HTTPError(req.full_url, code, f"the server redirected to a non-https address ({newurl!r})", headers, fp)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+OPENER = urllib.request.build_opener(HttpsOnlyRedirects)
+
+
 def fetch(url):
     """Download one https address into memory. Raises ValueError, an OSError (URLError) or http.client.HTTPException on any problem."""
     if not url.startswith("https://"):
         raise ValueError(f"only https:// addresses are allowed (got {url!r})")
     req = urllib.request.Request(url, headers={"User-Agent": "guarded-opencode"})
-    with urllib.request.urlopen(req, timeout=60) as r:
-        if not r.geturl().startswith("https://"):   # urlopen follows redirects, so check where it ended up
+    with OPENER.open(req, timeout=60) as r:
+        if not r.geturl().startswith("https://"):   # belt and braces: the redirect handler already refuses http://
             raise ValueError(f"the server redirected to a non-https address ({r.geturl()!r})")
         data = r.read(MAX_BYTES + 1)
     if len(data) > MAX_BYTES:
@@ -120,7 +131,9 @@ def plan(root, files):
 
 
 def check_destinations(root, changes):
-    """Stop, before anything is written, if a file to replace is a link or would land outside this folder."""
+    """Stop, before anything is written, if a file to replace (or the backup folder) is a link or would land outside this folder."""
+    if (root / ".update-backup").is_symlink():
+        die(".update-backup is a symbolic link, and I will not write backups through a link. Replace it with a regular folder (or remove it), then run guarded update again. Nothing was changed.")
     for rel, _ in changes:
         dest = root / rel
         if dest.is_symlink():
@@ -131,11 +144,15 @@ def check_destinations(root, changes):
 
 def new_backup_dir(root):
     base = root / ".update-backup" / time.strftime("%Y%m%d-%H%M%S")
+    base.parent.mkdir(exist_ok=True)
     backup, n = base, 1
-    while backup.exists():          # two updates in the same second must not share (and overwrite) one folder
-        n += 1
-        backup = base.with_name(f"{base.name}-{n}")
-    return backup
+    while True:                     # mkdir is atomic, so two updates (even at the same moment) never share one folder
+        try:
+            backup.mkdir()
+            return backup
+        except FileExistsError:
+            n += 1
+            backup = base.with_name(f"{base.name}-{n}")
 
 
 def apply_changes(root, files, changes):
