@@ -12,7 +12,7 @@ die() { echo "guarded: $*" >&2; exit 1; }
 
 find_opencode() {
   local oc="${OPENCODE_BIN:-$(command -v opencode || true)}"
-  [[ -n "$oc" && -x "$oc" ]] || die "OpenCode not found. Install OpenCode 2 with: curl -fsSL https://opencode.ai/v2/install | bash   (then open a new terminal; docs: https://opencode.ai/v2/docs). Or set OPENCODE_BIN=/path/to/opencode."
+  [[ -n "$oc" && -x "$oc" ]] || die "OpenCode not found. Install OpenCode 2 with: curl -fsSL https://opencode.ai/v2/install | bash   (then open a new terminal; docs: https://opencode.ai/docs). Or set OPENCODE_BIN=/path/to/opencode."
   local v; v="$("$oc" --version 2>/dev/null | head -n1 || true)"
   local num; num="$(printf '%s' "$v" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n1 || true)"
   if [[ "$num" =~ ^1\. ]]; then
