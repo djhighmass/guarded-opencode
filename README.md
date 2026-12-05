@@ -172,7 +172,11 @@ Nothing is written into your project folders by this tool.
 - Tested only on Ubuntu 24.04 with OpenCode 2.4.2. The rules, the audit and the sandbox were tested; we have not yet sent a real model prompt through this exact launcher.
 
 ## Update and uninstall
-- **Update OpenCode** the way its documentation says, then run `guarded check` again. **Update this tool** with `git pull` in its folder.
+- **Update OpenCode** the way its documentation says, then run `guarded check` again.
+- **Update this tool** with `guarded update`. It downloads the latest version from this repository, lists every file that is new or different, and asks before it writes
+  anything (`guarded update --check` only lists). It never deletes files, never touches your settings, history, sign-ins or plugins, and never runs what it downloaded;
+  run `guarded check` afterwards. If you installed with `git clone`, it tells you to use `git pull` instead. You are trusting whoever can change the `main` branch here,
+  as you did when you first downloaded it, so read what it lists.
 - **Uninstall:** `guarded uninstall` (removes the link), `guarded reset --all` (removes history and downloaded plugins), then delete this folder. It changed nothing else.
   (OpenCode, Ollama and bubblewrap are yours to remove separately.)
 
