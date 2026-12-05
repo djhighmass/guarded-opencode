@@ -143,11 +143,13 @@ def main():
             print("Cancelled. Nothing was changed.")
             return
 
+    for rel, _ in changes:    # check every destination first, so a failure cannot leave a half-updated install
+        dest = root / rel
+        if dest.is_symlink() or (root not in dest.resolve().parents):
+            die(f"refusing to write {rel}: it resolves outside this folder. Nothing was changed.")
     for rel, _ in changes:
         data, exe = files[rel]
         dest = root / rel
-        if dest.is_symlink() or (root not in dest.resolve().parents):
-            die(f"refusing to write {rel}: it resolves outside this folder")
         dest.parent.mkdir(parents=True, exist_ok=True)
         fd, tmp = tempfile.mkstemp(dir=dest.parent, prefix=".update-")
         try:
