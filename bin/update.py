@@ -1,24 +1,27 @@
 #!/usr/bin/env python3
-"""guarded update: download the latest guarded-opencode from GitHub, show what would change, and replace the files only if you say yes.
+"""guarded update: download the latest RELEASE of guarded-opencode from GitHub, show what would change, and replace the files only if you say yes.
 
 Run it as:  guarded update [--check] [--yes]
   --check   only show what would change; change nothing
   --yes     do not ask (for scripts)
 
 What it does and does not do:
-- It fetches ONE file over https from github.com/djhighmass/guarded-opencode (the main branch) and reads it into memory.
+- It asks GitHub which release is the latest (a tag such as v0.2.0), then fetches that tag's archive, one file over https, into memory.
+  It never follows the main branch. If no release exists yet it stops.
 - It refuses anything unexpected in that file (absolute paths, "..", links, devices, too many or too large files).
 - It lists every file that is new or different, and asks before writing.
 - It writes only inside this tool's folder, one file at a time. It never deletes files, never touches your settings, history, sign-ins
   or downloaded plugins (those live elsewhere), and never runs anything it downloaded. Run `guarded check` afterwards.
 - A folder made with `git clone` is not touched: it tells you to run `git pull` instead.
 """
-import argparse, hashlib, io, os, pathlib, sys, tarfile, tempfile, urllib.request
+import argparse, hashlib, io, json, os, pathlib, re, sys, tarfile, tempfile, urllib.request
 
-DEFAULT_URL = "https://github.com/djhighmass/guarded-opencode/archive/refs/heads/main.tar.gz"
+REPO = "djhighmass/guarded-opencode"
+LATEST_API = f"https://api.github.com/repos/{REPO}/releases/latest"
+TAG_RE = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+")
 MAX_BYTES = 20 * 1024 * 1024
 MAX_FILES = 500
-REQUIRED = ["guarded", "bin/render.py", "bin/update.py", "config/base.jsonc"]
+REQUIRED = ["guarded", "bin/render.py", "bin/update.py", "config/base.jsonc", "VERSION"]
 
 
 def die(msg):
@@ -34,6 +37,8 @@ def fetch(url):
         with urllib.request.urlopen(url, timeout=60) as r:
             data = r.read(MAX_BYTES + 1)
     except Exception as e:
+        if url == LATEST_API and "404" in str(e):
+            die("no release has been published yet, so there is nothing to update to. Nothing was changed.")
         die(f"could not download {url}: {e}")
     if len(data) > MAX_BYTES:
         die("the download is larger than expected; refusing")
@@ -83,13 +88,32 @@ def main():
         print(f"This folder is a git clone, so update it with git instead:\n  git -C {root} pull --ff-only")
         return
 
-    url = os.environ.get("GUARDED_UPDATE_URL", DEFAULT_URL)
+    vfile = root / "VERSION"
+    have = vfile.read_text().strip() if vfile.exists() else "unknown"
+    if os.environ.get("GUARDED_UPDATE_URL"):          # test hook: a local archive and the tag it claims to be
+        url, tag = os.environ["GUARDED_UPDATE_URL"], os.environ.get("GUARDED_UPDATE_TAG", "v0.0.0")
+    else:
+        try:
+            tag = json.loads(fetch(LATEST_API)).get("tag_name", "")
+        except SystemExit:
+            raise
+        except Exception:
+            die("could not read the latest release from GitHub")
+        if not TAG_RE.fullmatch(tag or ""):
+            die("no usable release found. Nothing was changed. (Releases are named like v0.2.0.)")
+        url = f"https://github.com/{REPO}/archive/refs/tags/{tag}.tar.gz"
+    print(f"Installed version: {have}   Latest release: {tag.lstrip('v')}")
+    if have == tag.lstrip("v") and not os.environ.get("GUARDED_UPDATE_URL"):
+        print("Already up to date.")
+        return
     print(f"Downloading {url} ...")
     files = read_tree(fetch(url))
     for need in REQUIRED:
         if need not in files:
             die(f"the download does not look like guarded-opencode (missing {need}); nothing was changed")
 
+    if files["VERSION"][0].decode().strip() != tag.lstrip("v"):
+        die(f"this release is inconsistent (its VERSION file does not say {tag.lstrip('v')}); nothing was changed")
     changes = []
     for rel, (data, exe) in sorted(files.items()):
         dest = root / rel
@@ -126,7 +150,7 @@ def main():
             f.write(data)
         os.chmod(tmp, 0o755 if exe else 0o644)
         os.replace(tmp, dest)  # atomic: a running copy of the old file keeps working
-    print(f"\nUpdated {len(changes)} file(s). Next: run  guarded check")
+    print(f"\nUpdated {len(changes)} file(s) to {tag.lstrip('v')}. Next: run  guarded check")
 
 
 if __name__ == "__main__":
