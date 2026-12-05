@@ -19,7 +19,7 @@ What it does and does not do:
   it saves your current copy to .update-backup/<date-time>/ in this folder, so you can restore or re-apply your edit. Run `guarded check` afterwards.
 - A folder made with `git clone` is not touched: it tells you to run `git pull` instead.
 """
-import argparse, gzip, http.client, io, json, os, pathlib, re, shutil, sys, tarfile, tempfile, time, urllib.error, urllib.request, zlib
+import argparse, fcntl, gzip, http.client, io, json, os, pathlib, re, shutil, sys, tarfile, tempfile, time, urllib.error, urllib.request, zlib
 
 REPO = "djhighmass/guarded-opencode"
 LATEST_API = f"https://api.github.com/repos/{REPO}/releases/latest"
@@ -184,8 +184,8 @@ def apply_changes(root, files, changes):
                 with os.fdopen(fd, "wb") as f:
                     f.write(data)
                 os.chmod(tmp, mode)
+                written += 1    # counted BEFORE the replace: an interrupt in the middle of it may or may not have committed
                 os.replace(tmp, dest)  # atomic: a running copy of the old file keeps working
-                written += 1
             finally:
                 pathlib.Path(tmp).unlink(missing_ok=True)
     except (OSError, KeyboardInterrupt) as e:
@@ -210,6 +210,18 @@ def main(argv=None):
         print(f"This folder is a git clone, so update it with git instead:\n  git -C {root} pull --ff-only")
         return
 
+    try:   # one update at a time per folder: held from before the version is read until we return (released automatically if we are killed)
+        lock = open(root / ".update-lock", "w")
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        die("another guarded update is already running in this folder. Wait for it to finish. Nothing was changed.")
+    except OSError as e:
+        die(f"could not take the update lock in {root}: {e}. Nothing was changed.")
+    with lock:
+        update_locked(a, root)
+
+
+def update_locked(a, root):
     vfile = root / "VERSION"
     have = vfile.read_text(errors="replace").strip() if vfile.exists() else "unknown"
     version, url = resolve_release()

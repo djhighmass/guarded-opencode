@@ -173,7 +173,7 @@ Nothing is written into your project folders by this tool.
 
 ## Update and uninstall
 - **Update OpenCode** the way its documentation says, then run `guarded check` again.
-- **Update this tool.** If you installed with `git clone` (as under "Get it"), run `git pull --ff-only` in the folder: that follows the `main` branch, and `guarded update` just tells you so.
+- **Update this tool.** If you installed with `git clone` (as under "Get it"), run `git pull --ff-only` in the folder (with `main` checked out): that follows the `main` branch, not releases, and `guarded update` just tells you so.
   If you have a plain copy without git (for example your friend downloaded the files), use `guarded update`. It looks up the latest tagged release (like `v0.2.0`; it never follows the `main` branch), downloads it, lists every file that is
   new or different, and asks before it writes anything (`guarded update --check` only lists; `--yes` skips the question). It never deletes files, and the updater itself never runs what it downloaded. But the next time you start `guarded` it runs those files, and so does `guarded check`, so
   `guarded check` cannot catch a bad release (still run it: it catches honest mistakes). If you installed with `git clone`, it tells you to use `git pull` instead.

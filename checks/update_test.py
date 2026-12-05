@@ -263,7 +263,14 @@ try:
     msg, _ = run_main(root, new)
 finally:
     update.os.replace = real_replace2
-check("an interrupt before anything was replaced says nothing was changed", msg is not None and "Nothing was changed" in msg and (root / "VERSION").read_text() == "0.1.0\n", msg)
+check("an interrupt during the first replace never claims nothing changed", msg is not None and "Nothing was changed" not in msg and (root / "VERSION").read_text() == "0.1.0\n", msg)
+root = installed()
+update.tempfile.mkstemp, real_mkstemp = (lambda **k: (_ for _ in ()).throw(OSError("read-only"))), update.tempfile.mkstemp
+try:
+    msg, _ = run_main(root, new)
+finally:
+    update.tempfile.mkstemp = real_mkstemp
+check("a failure before any file is replaced says nothing was changed", msg is not None and "Nothing was changed" in msg, msg)
 root = installed()
 count = [0]
 def interrupted_second(src, dst):
@@ -282,14 +289,44 @@ upd = update.read_tree(archive({**REQ, "config/allow.txt": b"y\n"}))
 stale = [("config/allow.txt", "new")]       # listed as new, but the file exists by the time we write
 b = update.apply_changes(root, upd, stale)
 check("a file that appeared after the list was shown is still backed up", b is not None and (b / "config/allow.txt").read_bytes() == b"x\n")
-import subprocess
-launcher = pathlib.Path(update.__file__).resolve().parent.parent / "guarded"
+import shutil, subprocess
+src = pathlib.Path(update.__file__).resolve().parent.parent
+fixture = pathlib.Path(tempfile.mkdtemp()).resolve()
+shutil.copy2(src / "guarded", fixture / "guarded")
+(fixture / "bin").mkdir()
+shutil.copy2(src / "bin" / "update.py", fixture / "bin" / "update.py")
+(fixture / ".git").mkdir()    # looks like a git clone, so the updater stops before any release lookup (no network needed)
 decoy = pathlib.Path(tempfile.mkdtemp()).resolve()
-(decoy / ".git").mkdir()      # a decoy that looks like a git clone, so the updater only prints which folder it would use
-res = subprocess.run([str(launcher), "update", "--root", str(decoy), "--check"], capture_output=True, text=True, timeout=60)
-check("the launcher always uses its own folder, whatever --root is passed", str(decoy) not in res.stdout + res.stderr and str(launcher.parent) in res.stdout + res.stderr, res.stdout + res.stderr)
-msg2, _ = run_main(installed(), new, tty=True, answer="")
-check("an empty answer at the prompt cancels", msg2 is None)
+(decoy / ".git").mkdir()      # if the launcher ever honors --root, this path shows up in the output
+res = subprocess.run([str(fixture / "guarded"), "update", "--root", str(decoy), "--check"], capture_output=True, text=True, timeout=60)
+check("the launcher always uses its own folder, whatever --root is passed", str(decoy) not in res.stdout + res.stderr and str(fixture) in res.stdout + res.stderr, res.stdout + res.stderr)
+root = installed()
+msg2, calls2 = run_main(root, new, args=(), tty=True, answer="")
+check("an empty answer at the prompt cancels and changes nothing", msg2 is None and (root / "VERSION").read_text() == "0.1.0\n" and len(calls2) == 1)
+root = installed()
+msg2, _ = run_main(root, new, args=(), tty=True, answer="y")
+check("answering y at the prompt applies it", msg2 is None and (root / "VERSION").read_text() == "0.2.0\n")
+
+# --- one update at a time, and an interrupt in the middle of the first replace is not called 'nothing changed' ---
+import fcntl
+root = installed()
+holder = open(root / ".update-lock", "w")
+fcntl.flock(holder, fcntl.LOCK_EX)
+msg, _ = run_main(root, new)
+check("refused: another update holds the lock", msg is not None and "already running" in msg and (root / "VERSION").read_text() == "0.1.0\n", msg)
+holder.close()
+msg, _ = run_main(root, new)
+check("the lock is released afterwards", msg is None and (root / "VERSION").read_text() == "0.2.0\n", msg)
+root = installed()
+def replace_then_interrupt(src, dst):
+    real_replace2(src, dst)
+    raise KeyboardInterrupt()          # the file WAS replaced, then the interrupt arrived
+update.os.replace = replace_then_interrupt
+try:
+    msg, _ = run_main(root, new)
+finally:
+    update.os.replace = real_replace2
+check("an interrupt right after the first replace does not claim nothing changed", msg is not None and "Nothing was changed" not in msg and "again" in msg, msg)
 
 # --- file modes: only a missing exec bit on an executable counts, and other modes are kept ---
 root = installed("0.2.0")
