@@ -63,12 +63,16 @@ def run_main(root, files, version="0.2.0", args=("--yes",), tty=False, answer="y
     calls = []
     update.resolve_release = lambda: (version, "https://example.invalid/x.tar.gz")
     update.fetch = lambda url: (calls.append(url), archive(files))[1]
-    if tty:
-        class Tty:
-            def isatty(self): return True
-        update.sys.stdin, update.input = Tty(), lambda prompt: answer
-    with contextlib.redirect_stdout(io.StringIO()):
-        return dies(update.main, ["--root", str(root), *args]), calls
+    class Stdin:   # a stand-in for stdin that says whether it is a terminal, whatever the test is run from
+        def isatty(self): return tty
+    saved_stdin = update.sys.stdin
+    update.sys.stdin, update.input = Stdin(), lambda prompt: answer
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            return dies(update.main, ["--root", str(root), *args]), calls
+    finally:
+        update.sys.stdin = saved_stdin
+        update.__dict__.pop("input", None)
 
 
 # --- reading the archive ---
@@ -87,9 +91,13 @@ for name, blob in bad.items():
 update.MAX_UNPACKED = 100
 check("refused: unpacked size over the cap", dies(update.read_tree, archive({**REQ, "big.bin": b"0" * 500})) is not None)
 update.MAX_UNPACKED = 50 * 1024 * 1024
-update.MAX_FILES = 3
+update.MAX_MEMBERS = 3
 check("refused: too many files", dies(update.read_tree, archive(REQ)) is not None)
-update.MAX_FILES = 500
+update.MAX_MEMBERS = 1000
+flood = [(tarfile.TarInfo(f"guarded-opencode-0.2.0/d{i}"), None) for i in range(1500)]
+for ti, _ in flood:
+    ti.type = tarfile.DIRTYPE
+check("refused: a flood of directory entries", dies(update.read_tree, archive(REQ, extra=flood)) is not None)
 
 # --- downloads ---
 try:
@@ -111,6 +119,29 @@ check("running it again says up to date and downloads nothing", msg is None and 
 root = installed("0.3.0")
 msg, calls = run_main(root, new)
 check("a newer install is never downgraded", msg is None and calls == [] and (root / "VERSION").read_text() == "0.3.0\n")
+
+# --- a failed write must not leave the new VERSION behind (the next run has to retry), and replaced files are saved first ---
+root = installed(**{"docs/GUARDS.md": b"old\n", "config/allow.txt": b"my own pattern\n"})
+rel_new = {**new, "config/allow.txt": b"default pattern\n"}
+real_replace = update.os.replace
+def failing(src, dst):
+    if pathlib.Path(dst).name == "PRIVACY.md":
+        raise OSError("disk full")
+    return real_replace(src, dst)
+update.os.replace = failing
+try:
+    run_main(root, rel_new)
+    check("a failing write is reported", False)
+except OSError:
+    check("a failing write is reported", True)
+finally:
+    update.os.replace = real_replace
+check("after a failed write VERSION is still the old one", (root / "VERSION").read_text() == "0.1.0\n")
+msg, calls = run_main(root, rel_new)
+check("the next run repairs it", msg is None and len(calls) == 1 and (root / "VERSION").read_text() == "0.2.0\n" and (root / "docs/PRIVACY.md").exists())
+saved = sorted((root / ".update-backup").glob("*/config/allow.txt"))
+check("a replaced file is saved first, with your edit in it", len(saved) >= 1 and saved[-1].read_bytes() == b"my own pattern\n" and (root / "config/allow.txt").read_bytes() == b"default pattern\n")
+check("a brand new file is not in the backup", not list((root / ".update-backup").glob("*/docs/PRIVACY.md")))
 
 # --- refusing ---
 root = installed()
