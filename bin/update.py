@@ -10,17 +10,20 @@ What it does and does not do:
   It never follows the main branch. If no release exists yet it stops.
 - It refuses anything unexpected in that file (absolute paths, "..", links, devices, too many or too large files, a VERSION that does not match the tag).
 - It lists every file that is new or different, and asks before writing.
-- It writes only inside this tool's folder, one file at a time, after checking every destination first. It never deletes files, never touches your
-  settings, history, sign-ins or downloaded plugins (those live elsewhere), and never runs anything it downloaded. Run `guarded check` afterwards.
+- It writes only inside this tool's folder, one file at a time, after checking every destination first, and writes VERSION last (so a failed update is
+  retried next time). It never deletes files and never runs anything it downloaded. Your history, sign-ins, saved settings and downloaded plugins live
+  outside this folder and are not touched.
+- A file you edited INSIDE this folder (for example config/allow.txt or config/base.jsonc) is replaced by the release's version. Before replacing anything
+  it saves your current copy to .update-backup/<date-time>/ in this folder, so you can restore or re-apply your edit. Run `guarded check` afterwards.
 - A folder made with `git clone` is not touched: it tells you to run `git pull` instead.
 """
-import argparse, io, json, os, pathlib, re, sys, tarfile, tempfile, urllib.error, urllib.request
+import argparse, io, json, os, pathlib, re, shutil, sys, tarfile, tempfile, time, urllib.error, urllib.request
 
 REPO = "djhighmass/guarded-opencode"
 LATEST_API = f"https://api.github.com/repos/{REPO}/releases/latest"
 TAG_RE = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+")
 MAX_BYTES = 20 * 1024 * 1024
-MAX_FILES = 500
+MAX_MEMBERS = 1000                # every entry in the archive counts, directories too
 MAX_UNPACKED = 50 * 1024 * 1024   # a small .tar.gz can expand enormously, so the unpacked size is capped too
 REQUIRED = ["guarded", "bin/render.py", "bin/update.py", "config/base.jsonc", "VERSION"]
 
@@ -63,7 +66,7 @@ def resolve_release():
 
 def read_tree(data):
     """Return {relative path: (bytes, executable)} from the tarball, or stop on anything unexpected."""
-    files, top, total = {}, None, 0
+    files, top, total, members = {}, None, 0, 0
     try:
         tf = tarfile.open(fileobj=io.BytesIO(data), mode="r:gz")
     except Exception as e:
@@ -72,6 +75,9 @@ def read_tree(data):
         for m in tf:
             if m.name == "pax_global_header" or m.type in (tarfile.XGLTYPE, tarfile.XHDTYPE):
                 continue
+            members += 1
+            if members > MAX_MEMBERS:
+                die("the download has too many entries; refusing")
             parts = pathlib.PurePosixPath(m.name).parts
             if not parts or m.name.startswith("/") or ".." in parts:
                 die(f"unsafe path in the download: {m.name!r}")
@@ -87,7 +93,7 @@ def read_tree(data):
             if not rel or rel.startswith(("state/", ".git/")):
                 continue
             total += m.size
-            if len(files) >= MAX_FILES or total > MAX_UNPACKED:
+            if total > MAX_UNPACKED:
                 die("the download is larger than expected; refusing")
             files[rel] = (tf.extractfile(m).read(), bool(m.mode & 0o111))
     return files
@@ -106,13 +112,21 @@ def plan(root, files):
 
 
 def apply_changes(root, files, changes):
+    """Write the changed files. Returns the folder holding the saved copies of replaced files (or None if nothing was replaced)."""
     targets = []
-    for rel, _ in changes:    # check every destination first, so a failure cannot leave a half-updated install
+    for rel, why in changes:    # check every destination first, so a failure cannot leave a half-updated install
         dest = root / rel
         if dest.is_symlink() or root not in dest.resolve().parents:
             die(f"refusing to write {rel}: it resolves outside this folder. Nothing was changed.")
-        targets.append((dest, *files[rel]))
-    for dest, data, exe in targets:
+        targets.append((rel, why, dest, *files[rel]))
+    targets.sort(key=lambda t: t[0] == "VERSION")   # VERSION last: it marks the update as complete
+    backup = None
+    for rel, why, dest, _, _ in targets:            # save every file we are about to replace BEFORE replacing any
+        if why == "changed":
+            backup = backup or root / ".update-backup" / time.strftime("%Y%m%d-%H%M%S")
+            (backup / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(dest, backup / rel)
+    for rel, why, dest, data, exe in targets:
         dest.parent.mkdir(parents=True, exist_ok=True)
         fd, tmp = tempfile.mkstemp(dir=dest.parent, prefix=".update-")
         try:
@@ -122,6 +136,7 @@ def apply_changes(root, files, changes):
             os.replace(tmp, dest)  # atomic: a running copy of the old file keeps working
         finally:
             pathlib.Path(tmp).unlink(missing_ok=True)
+    return backup
 
 
 def main(argv=None):
@@ -163,7 +178,8 @@ def main(argv=None):
     print(f"\n{len(changes)} file(s) would be written inside {root}:")
     for rel, why in changes:
         print(f"  {why:8} {rel}")
-    print("\nNothing is deleted, and your settings, history, sign-ins and plugins are not touched.")
+    print("\nFiles marked 'changed' are REPLACED by the release's version. If you edited one of them (for example config/allow.txt or config/base.jsonc),")
+    print("your copy is saved first in .update-backup/<date-time>/ inside this folder. Nothing is deleted; history, sign-ins, saved settings and plugins are not touched.")
     if a.check:
         print("(--check: nothing was changed)")
         return
@@ -173,8 +189,9 @@ def main(argv=None):
         if input("Apply these changes? [y/N] ").strip().lower() not in ("y", "yes"):
             print("Cancelled. Nothing was changed.")
             return
-    apply_changes(root, files, changes)
-    print(f"\nUpdated {len(changes)} file(s) to {version}. Next: run  guarded check")
+    backup = apply_changes(root, files, changes)
+    print(f"\nUpdated {len(changes)} file(s) to {version}." + (f" Your previous copies are in {backup}" if backup else ""))
+    print("Next: run  guarded check")
 
 
 if __name__ == "__main__":
