@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests for `guarded update` (bin/update.py). No network and no OpenCode needed: archives are built in memory and the download
 functions are replaced. Run:  python3 -I checks/update_test.py   (prints PASS or FAIL lines; exit code 1 if anything failed)."""
-import contextlib, importlib.util, io, pathlib, sys, tarfile, tempfile
+import contextlib, http.client, importlib.util, io, pathlib, sys, tarfile, tempfile, urllib.error
 
 HERE = pathlib.Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location("update", HERE.parent / "bin" / "update.py")
@@ -105,6 +105,29 @@ try:
     check("refused: http:// address", False)
 except ValueError:
     check("refused: http:// address", True)
+class FakeResponse:
+    def __init__(self, url): self.url = url
+    def geturl(self): return self.url
+    def read(self, n): return b"x"
+    def __enter__(self): return self
+    def __exit__(self, *a): return False
+real_urlopen = update.urllib.request.urlopen
+update.urllib.request.urlopen = lambda req, timeout=None: FakeResponse("http://elsewhere.example/x")
+try:
+    update.fetch("https://github.com/x")
+    check("refused: a redirect to http://", False)
+except ValueError:
+    check("refused: a redirect to http://", True)
+finally:
+    update.urllib.request.urlopen = real_urlopen
+real_fetch = update.fetch
+def not_found(url): raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+update.fetch = not_found
+msg = dies(update.resolve_release)
+update.fetch = real_fetch
+check("a 404 from GitHub is not called 'no release' only", msg is not None and "404" in msg and "renamed" in msg, msg)
+full = archive(REQ)
+check("refused: a truncated download gives a plain message", (dies(update.read_tree, full[: len(full) // 2]) or "").startswith("guarded update:"))
 check("version numbers compare as numbers", update.parse_version("0.10.0") > update.parse_version("0.9.0") and update.parse_version("x") is None)
 
 # --- applying ---
@@ -130,12 +153,10 @@ def failing(src, dst):
     return real_replace(src, dst)
 update.os.replace = failing
 try:
-    run_main(root, rel_new)
-    check("a failing write is reported", False)
-except OSError:
-    check("a failing write is reported", True)
+    msg, _ = run_main(root, rel_new)
 finally:
     update.os.replace = real_replace
+check("a failing write is reported plainly, with the backup folder", msg is not None and "stopped partway" in msg and ".update-backup" in msg, msg)
 check("after a failed write VERSION is still the old one", (root / "VERSION").read_text() == "0.1.0\n")
 msg, calls = run_main(root, rel_new)
 check("the next run repairs it", msg is None and len(calls) == 1 and (root / "VERSION").read_text() == "0.2.0\n" and (root / "docs/PRIVACY.md").exists())
@@ -163,7 +184,48 @@ root = installed(**{"docs/GUARDS.md": b"old\n"})
 outside = pathlib.Path(tempfile.mkdtemp())
 (root / "docs/PRIVACY.md").symlink_to(outside / "target")
 msg, _ = run_main(root, new)
-check("refused: a link that leaves the folder, with nothing written", msg is not None and (root / "docs/GUARDS.md").read_bytes() == b"old\n" and not (outside / "target").exists(), msg)
+check("refused: a link that leaves the folder, with nothing written", msg is not None and "symbolic link" in msg and (root / "docs/GUARDS.md").read_bytes() == b"old\n" and not (outside / "target").exists(), msg)
+
+# --- odd installed versions ---
+root = installed("0.3.0-dev")
+msg, calls = run_main(root, new)
+check("refused: a VERSION that cannot be compared (0.3.0-dev)", msg is not None and "not a plain release number" in msg and calls == [] and (root / "VERSION").read_text() == "0.3.0-dev\n", msg)
+root = installed()
+(root / "VERSION").unlink()
+msg, _ = run_main(root, new)
+check("an install with no VERSION file (older copy) can be updated", msg is None and (root / "VERSION").read_text() == "0.2.0\n")
+
+# --- a broken connection mid-download is a plain message ---
+root = installed()
+update.resolve_release = lambda: ("0.2.0", "https://example.invalid/x.tar.gz")
+def cut_off(url): raise http.client.IncompleteRead(b"ab")
+update.fetch = cut_off
+with contextlib.redirect_stdout(io.StringIO()):
+    msg = dies(update.main, ["--root", str(root), "--yes"])
+check("a connection cut off mid-download is a plain message", msg is not None and msg.startswith("guarded update:") and "could not download" in msg, msg)
+
+# --- backups: two updates in the same second keep separate folders ---
+root = installed("0.1.0", **{"config/allow.txt": b"first\n"})
+rel_files = update.read_tree(archive({**REQ, "config/allow.txt": b"second\n"}))
+real_strftime = update.time.strftime
+update.time.strftime = lambda fmt: "20260101-000000"
+try:
+    b1 = update.apply_changes(root, rel_files, update.plan(root, rel_files))
+    (root / "config/allow.txt").write_bytes(b"edited again\n")
+    b2 = update.apply_changes(root, rel_files, update.plan(root, rel_files))
+finally:
+    update.time.strftime = real_strftime
+check("two updates in the same second keep separate backups", b1 != b2 and (b1 / "config/allow.txt").read_bytes() == b"first\n" and (b2 / "config/allow.txt").read_bytes() == b"edited again\n")
+
+# --- file modes: only a missing exec bit on an executable counts, and other modes are kept ---
+root = installed("0.2.0")
+for name in REQ:
+    (root / name).chmod(0o644)       # as after unzipping: no exec bits anywhere
+mode_files = update.read_tree(archive({**REQ, "config/base.jsonc": b"changed\n"}))
+(root / "config/base.jsonc").chmod(0o640)
+check("a missing exec bit is a difference only for the launcher", update.plan(root, mode_files) == [("config/base.jsonc", "changed"), ("guarded", "changed")], update.plan(root, mode_files))
+update.apply_changes(root, mode_files, update.plan(root, mode_files))
+check("the launcher gets its exec bit and other files keep their mode", bool((root / "guarded").stat().st_mode & 0o111) and (root / "config/base.jsonc").stat().st_mode & 0o777 == 0o640)
 
 # --- a git clone is left alone ---
 root = installed()

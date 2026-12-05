@@ -174,11 +174,11 @@ Nothing is written into your project folders by this tool.
 ## Update and uninstall
 - **Update OpenCode** the way its documentation says, then run `guarded check` again.
 - **Update this tool** with `guarded update`. It looks up the latest tagged release (like `v0.2.0`; it never follows the `main` branch), downloads it, lists every file that is
-  new or different, and asks before it writes anything (`guarded update --check` only lists; `--yes` skips the question). It never deletes files and never runs what it downloaded;
-  run `guarded check` afterwards. If you installed with `git clone`, it tells you to use `git pull` instead.
+  new or different, and asks before it writes anything (`guarded update --check` only lists; `--yes` skips the question). It never deletes files, and the updater itself never runs what it downloaded. But the next time you start `guarded` it runs those files, and so does `guarded check`, so
+  `guarded check` cannot catch a bad release (still run it: it catches honest mistakes). If you installed with `git clone`, it tells you to use `git pull` instead.
   **If you edited a file inside this folder** (for example `config/allow.txt` or `config/base.jsonc`), the update replaces it with the release's version. It first saves your copy
   in `.update-backup/<date-time>/` in this folder, so you can restore it or re-apply your edit. Your history, sign-ins, saved settings and plugins live outside this folder and are not touched.
-  You are trusting whoever can publish releases of this repository, as you did when you first downloaded it, so read what it lists.
+  Releases are not signed or checksummed. The protection is https, the list it shows you, and your trust in whoever can publish releases of this repository, as when you first downloaded it.
 - **Uninstall:** `guarded uninstall` (removes the link), `guarded reset --all` (removes history and downloaded plugins), then delete this folder. It changed nothing else.
   (OpenCode, Ollama and bubblewrap are yours to remove separately.)
 
