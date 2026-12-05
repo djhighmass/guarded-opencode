@@ -21,6 +21,7 @@ LATEST_API = f"https://api.github.com/repos/{REPO}/releases/latest"
 TAG_RE = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+")
 MAX_BYTES = 20 * 1024 * 1024
 MAX_FILES = 500
+MAX_UNPACKED = 50 * 1024 * 1024   # a small .tar.gz can expand enormously, so the unpacked size is capped too
 REQUIRED = ["guarded", "bin/render.py", "bin/update.py", "config/base.jsonc", "VERSION"]
 
 
@@ -47,7 +48,7 @@ def fetch(url):
 
 def read_tree(data):
     """Return {relative path: (bytes, executable)} from the tarball, or stop on anything unexpected."""
-    files, top = {}, None
+    files, top, total = {}, None, 0
     try:
         tf = tarfile.open(fileobj=io.BytesIO(data), mode="r:gz")
     except Exception as e:
@@ -70,8 +71,9 @@ def read_tree(data):
             rel = "/".join(parts[1:])
             if not rel or rel.startswith(("state/", ".git/")):
                 continue
-            if len(files) >= MAX_FILES:
-                die("too many files in the download; refusing")
+            total += m.size
+            if len(files) >= MAX_FILES or total > MAX_UNPACKED:
+                die("the download is larger than expected; refusing")
             files[rel] = (tf.extractfile(m).read(), bool(m.mode & 0o111))
     return files
 
@@ -103,8 +105,10 @@ def main():
             die("no usable release found. Nothing was changed. (Releases are named like v0.2.0.)")
         url = f"https://github.com/{REPO}/archive/refs/tags/{tag}.tar.gz"
     print(f"Installed version: {have}   Latest release: {tag.lstrip('v')}")
-    if have == tag.lstrip("v") and not os.environ.get("GUARDED_UPDATE_URL"):
-        print("Already up to date.")
+    def num(v):
+        return tuple(int(x) for x in v.split(".")) if re.fullmatch(r"[0-9]+(\.[0-9]+){2}", v) else None
+    if not os.environ.get("GUARDED_UPDATE_URL") and num(have) and num(have) >= num(tag.lstrip("v")):
+        print("Already up to date." if have == tag.lstrip("v") else "Your version is newer than the latest release; nothing to do.")
         return
     print(f"Downloading {url} ...")
     files = read_tree(fetch(url))
@@ -146,10 +150,15 @@ def main():
             die(f"refusing to write {rel}: it resolves outside this folder")
         dest.parent.mkdir(parents=True, exist_ok=True)
         fd, tmp = tempfile.mkstemp(dir=dest.parent, prefix=".update-")
-        with os.fdopen(fd, "wb") as f:
-            f.write(data)
-        os.chmod(tmp, 0o755 if exe else 0o644)
-        os.replace(tmp, dest)  # atomic: a running copy of the old file keeps working
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(data)
+            os.chmod(tmp, 0o755 if exe else 0o644)
+            os.replace(tmp, dest)  # atomic: a running copy of the old file keeps working
+        except BaseException:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+            raise
     print(f"\nUpdated {len(changes)} file(s) to {tag.lstrip('v')}. Next: run  guarded check")
 
 
