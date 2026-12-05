@@ -55,9 +55,9 @@ Install OpenCode 2 first, before anything else here:
 curl -fsSL https://opencode.ai/v2/install | bash
 ```
 
-Then **open a new terminal** so `opencode` is on your `PATH`, and check that `opencode --version` says 2.x. **Do not use `opencode.ai/install` or the
-plain `opencode.ai/docs` page: they are for OpenCode 1, which these rules do not support** (`guarded` refuses to start on 1.x). If you already have 1.x, run
-`opencode upgrade --major`. The v2 docs are at https://opencode.ai/v2/docs. **This tool never uses `sudo` and installs nothing without telling you.**
+Then **open a new terminal** so `opencode` is on your `PATH`, and check that `opencode --version` says 2.x. **Do not use `curl -fsSL https://opencode.ai/install | bash` (no `/v2/`): that
+installs OpenCode 1, which these rules do not support** (`guarded` refuses to start on 1.x). If you already have 1.x, run `opencode upgrade --major`.
+The docs are at https://opencode.ai/docs. **This tool never uses `sudo` and installs nothing without telling you.**
 
 ## Get it
 ```bash
