@@ -1,5 +1,7 @@
 # Known gaps
 
+- **Updates are not signed or checksummed.** `guarded update` fetches the latest release over https and shows a file list, but the files run the next time you start `guarded`, and
+  `guarded check` runs them too, so it cannot detect a malicious release. You are trusting whoever can publish releases of this repository.
 - **Shell commands can leave the project folder.** The outside-folder deny covers OpenCode's file tools, not commands you approve.
 - **Name-based command blocks can be bypassed.** In a test, a rule blocking commands that start with `adb` was bypassed by asking for
   `/usr/bin/adb`. This package does not ship such a rule; if you add one, expect that.
