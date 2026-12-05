@@ -111,15 +111,25 @@ class FakeResponse:
     def read(self, n): return b"x"
     def __enter__(self): return self
     def __exit__(self, *a): return False
-real_urlopen = update.urllib.request.urlopen
-update.urllib.request.urlopen = lambda req, timeout=None: FakeResponse("http://elsewhere.example/x")
+real_opener = update.OPENER
+class FakeOpener:
+    def open(self, req, timeout=None): return FakeResponse("http://elsewhere.example/x")
+update.OPENER = FakeOpener()
 try:
     update.fetch("https://github.com/x")
-    check("refused: a redirect to http://", False)
+    check("refused: a download that ended on http://", False)
 except ValueError:
-    check("refused: a redirect to http://", True)
+    check("refused: a download that ended on http://", True)
 finally:
-    update.urllib.request.urlopen = real_urlopen
+    update.OPENER = real_opener
+req = update.urllib.request.Request("https://github.com/x")
+handler = update.HttpsOnlyRedirects()
+try:
+    handler.redirect_request(req, None, 302, "Found", {}, "http://elsewhere.example/x")
+    check("refused: a redirect to http:// before it is requested", False)
+except update.urllib.error.HTTPError as e:
+    check("refused: a redirect to http:// before it is requested", "non-https" in str(e.reason))
+check("a redirect to https:// is allowed", handler.redirect_request(req, None, 302, "Found", {}, "https://codeload.github.com/x") is not None)
 real_fetch = update.fetch
 def not_found(url): raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
 update.fetch = not_found
@@ -216,6 +226,28 @@ try:
 finally:
     update.time.strftime = real_strftime
 check("two updates in the same second keep separate backups", b1 != b2 and (b1 / "config/allow.txt").read_bytes() == b"first\n" and (b2 / "config/allow.txt").read_bytes() == b"edited again\n")
+
+# --- the backup folder: a link is refused before anything is written, and the folder is reserved atomically ---
+root = installed("0.1.0", **{"config/allow.txt": b"mine\n"})
+outside = pathlib.Path(tempfile.mkdtemp())
+(root / ".update-backup").symlink_to(outside)
+msg, calls = run_main(root, {**new, "config/allow.txt": b"theirs\n"})
+check("refused: .update-backup is a link, nothing written", msg is not None and "symbolic link" in msg and (root / "VERSION").read_text() == "0.1.0\n" and not list(outside.iterdir()), msg)
+root = installed()
+real_mkdir = pathlib.Path.mkdir
+seen = []
+def racing_mkdir(self, *a, **k):    # another run grabs the first name just before we do
+    if self.parent.name == ".update-backup" and not seen:
+        seen.append(1); real_mkdir(self, *a, **k); raise FileExistsError(str(self))
+    return real_mkdir(self, *a, **k)
+pathlib.Path.mkdir = racing_mkdir
+update.time.strftime = lambda fmt: "20260101-000001"
+try:
+    got = update.new_backup_dir(root)
+finally:
+    pathlib.Path.mkdir = real_mkdir
+    update.time.strftime = real_strftime
+check("a backup folder lost to a racing run is not reused", got.name == "20260101-000001-2" and got.is_dir(), got.name)
 
 # --- file modes: only a missing exec bit on an executable counts, and other modes are kept ---
 root = installed("0.2.0")
