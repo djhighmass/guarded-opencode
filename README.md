@@ -190,6 +190,7 @@ Nothing is written into your project folders by this tool.
 | `OpenCode not found` | install OpenCode 2, or set `OPENCODE_BIN=/path/to/opencode` |
 | A warning about the OpenCode version | the rules target OpenCode 2; on other versions run `guarded check` and read the result |
 | "refusing to start in your home folder" | `cd` into a project folder first |
+| "this folder (or a parent) has its own OpenCode settings" | Read the files it lists before doing anything. A `~/.opencode` folder in your home that holds only `bin` (where OpenCode's installer puts the program) is not flagged; do not delete it, that removes OpenCode. If it is flagged, anything else in it counts, even a stray `.DS_Store`: `ls -A ~/.opencode` shows what. If you trust what you find, run again with `--trust-project-config`. |
 | "this folder has its own OpenCode settings" | read them; if you trust them, `guarded --trust-project-config` |
 | `provider ... is not allowed yet` | add `--allow-provider <id>` and sign in with `/connect` |
 | "Model is unavailable" | free models come and go; try another name from `guarded models` |
@@ -209,7 +210,7 @@ Nothing is written into your project folders by this tool.
 | `config/allow.txt` | your own narrow "always allow" shell patterns |
 | `config/sandbox.json` | options for the sandbox plugin (protected folders, network mode) |
 | `config/plugins.tsv` | pinned plugins: context-mode (checksum) and the sandbox plugin (commit) |
-| `checks/` | the fake-model audit and its test calls, and `update_test.py` (tests for `guarded update`) |
+| `checks/` | the fake-model audit and its test calls, and `update_test.py` (tests for `guarded update`) and `launcher_test.py` (tests for the settings-folder check) |
 | `docs/` | `GUARDS`, `REVIEWING`, `PRIVACY`, `KNOWN-GAPS`, `ALTERNATIVES`, `FINDINGS`, `RELEASING` (for the maintainer) |
 
 ## Contributing
