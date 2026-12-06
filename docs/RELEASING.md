@@ -13,9 +13,11 @@ cd /path/to/your/guarded-opencode           # your checkout
 git fetch origin
 git checkout main
 git pull --ff-only
-[[ "$(git rev-parse HEAD)" == "$(git ls-remote origin refs/heads/main | cut -f1)" ]] || { echo "local main is not the same as origin/main"; exit 1; }
-[[ "$(cat VERSION)" == "$VER" ]] || { echo "VERSION does not say $VER: fix that first"; exit 1; }
-[[ -z "$(git ls-remote --tags origin "v$VER")" ]] || { echo "tag v$VER already exists"; exit 1; }
+REMOTE_MAIN=$(git ls-remote origin refs/heads/main | cut -f1)      # assigned on its own line: if the lookup fails, the script stops here
+[[ -n "$REMOTE_MAIN" && "$(git rev-parse HEAD)" == "$REMOTE_MAIN" ]] || { echo "local main is not the same as origin/main"; exit 1; }
+[[ "$(git show HEAD:VERSION)" == "$VER" ]] || { echo "the COMMITTED VERSION does not say $VER: commit the version change first"; exit 1; }   # HEAD is what gets archived
+EXISTING_TAG=$(git ls-remote --tags origin "v$VER")                # again on its own line, so a failed lookup stops the script
+[[ -z "$EXISTING_TAG" ]] || { echo "tag v$VER already exists"; exit 1; }
 if command -v sha256sum >/dev/null; then SUM="sha256sum"; else SUM="shasum -a 256"; fi   # macOS has shasum, not sha256sum
 OUT=$(mktemp -d)
 git archive --format=tar.gz --prefix=guarded-opencode-$VER/ -o "$OUT/guarded-opencode-$VER.tar.gz" HEAD
