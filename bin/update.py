@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """guarded update: download the latest RELEASE of guarded-opencode from GitHub, show what would change, and replace the files only if you say yes.
 
-Usage:  guarded update [--check] [--yes]
-  --check   only show what would change; change nothing
-  --yes     do not ask before writing (for scripts)
+Usage:  guarded update [--check] [--yes] [--allow-unverified]
+  --check             only show what would change; change nothing
+  --yes               do not ask before writing (for scripts); refuses a release that publishes no checksum...
+  --allow-unverified  ...unless you also pass this
 
 What it does and does not do:
-- It asks GitHub which release is the latest (a tag such as v0.2.0), then fetches that release's archive: one file, over https, read into memory.
+- It asks GitHub which release is the latest (a tag such as v0.2.0), then fetches that release's archive (and its checksum file, if published): over https, read into memory.
   It never follows the main branch. If no release exists yet it stops.
 - If the release publishes a SHA-256 checksum (guarded-opencode-X.Y.Z.tar.gz.sha256 next to the release's archive file guarded-opencode-X.Y.Z.tar.gz), it downloads that
   archive file and it must match the checksum or nothing is written. With no checksum published it falls back to the tag's archive and says so.
@@ -84,8 +85,9 @@ def resolve_release():
     return tag[1:], f"https://github.com/{REPO}/archive/refs/tags/{tag}.tar.gz"
 
 
-def download_release(version, tag_url):
-    """Fetch the release archive. If the release publishes a checksum, the download must match it. Returns the archive bytes."""
+def download_release(version, tag_url, allow_unverified=False):
+    """Fetch the release archive. If the release publishes a checksum, the download must match it. Returns (archive bytes, verified).
+    A release with no checksum is only used if allow_unverified is true (you are at the prompt, or you passed --allow-unverified)."""
     name = f"guarded-opencode-{version}.tar.gz"
     asset = f"https://github.com/{REPO}/releases/download/v{version}/{name}"
     print(f"Looking for a checksum at {asset}.sha256 ...")
@@ -94,25 +96,27 @@ def download_release(version, tag_url):
     except urllib.error.HTTPError as e:
         if e.code != 404:
             raise
-        print("This release has no published checksum, so the download cannot be verified (see docs/KNOWN-GAPS.md).")
+        if not allow_unverified:
+            die("this release has no published checksum, so the download cannot be verified, and --yes alone will not install it. Run it without --yes and read the list, "
+                "or add --allow-unverified. (A checksum file with the wrong name looks exactly like no checksum.) Nothing was changed.")
+        print("This release has no published checksum, so the download CANNOT BE VERIFIED (see docs/KNOWN-GAPS.md).")
         print(f"Downloading {tag_url} ...")
-        return fetch(tag_url)
-    expected = None   # the line for OUR file, in sha256sum's format "<64 hex digits>  <file name>" (a lone hash on a single line is accepted too)
-    lines = [l.split() for l in text.splitlines() if l.strip()]
-    for tok in lines:
-        if len(tok) == 2 and tok[1].lstrip("*") == name:
-            expected = tok[0].lower()
-        elif len(tok) == 1 and len(lines) == 1:
-            expected = tok[0].lower()
-    if not (expected and re.fullmatch(r"[0-9a-f]{64}", expected)):
-        die(f"the release's checksum file does not contain a SHA-256 for {name}; refusing. Nothing was changed.")
+        return fetch(tag_url), False
+    ours = []   # lines for OUR file, in sha256sum's format "<64 hex digits>  <file name>" (a leading * on the name means binary mode)
+    for l in text.splitlines():
+        tok = l.split()
+        if len(tok) == 2 and (tok[1][1:] if tok[1].startswith("*") else tok[1]) == name:
+            ours.append(tok[0].lower())
+    if len(ours) != 1 or not re.fullmatch(r"[0-9a-f]{64}", ours[0]):
+        die(f"the release's checksum file must contain exactly one SHA-256 line for {name}; refusing. Nothing was changed.")
+    expected = ours[0]
     print(f"Downloading {asset} ...")
     data = fetch(asset)
     got = hashlib.sha256(data).hexdigest()
     if got != expected:
         die(f"the download does not match the published checksum (expected {expected}, got {got}); refusing. Nothing was changed.")
     print(f"Checksum verified (sha256 {got[:16]}...).")
-    return data
+    return data, True
 
 
 def read_tree(data):
@@ -238,6 +242,7 @@ def main(argv=None):
     ap.add_argument("--root", required=True, help=argparse.SUPPRESS)
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--yes", action="store_true")
+    ap.add_argument("--allow-unverified", action="store_true", help="with --yes: also accept a release that publishes no checksum")
     a = ap.parse_args(argv)
     root = pathlib.Path(a.root).resolve()
 
@@ -270,7 +275,8 @@ def update_locked(a, root):
         return
 
     try:
-        files = read_tree(download_release(version, url))
+        data, verified = download_release(version, url, allow_unverified=a.allow_unverified or not a.yes)
+        files = read_tree(data)
     except (OSError, ValueError, http.client.HTTPException) as e:
         die(f"could not download release {version}: {e}")
     for need in REQUIRED:
@@ -290,7 +296,7 @@ def update_locked(a, root):
         check_destinations(root, changes)
     except OSError as e:
         die(f"could not check the destinations: {e}. Nothing was changed.")
-    print(f"\n{len(changes)} file(s) would be written inside {root}:")
+    print(f"\n{len(changes)} file(s) would be written inside {root}" + ("" if verified else " (from a download that could NOT be verified)") + ":")
     for rel, why in changes:
         print(f"  {why:8} {rel}")
     print("\nFiles marked 'changed' are REPLACED by the release's version. If you edited one of them (for example config/allow.txt or config/base.jsonc),")

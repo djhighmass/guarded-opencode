@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests for `guarded update` (bin/update.py). No network and no OpenCode needed: archives are built in memory and the download
 functions are replaced. Run:  python3 -I checks/update_test.py   (prints PASS or FAIL lines; exit code 1 if anything failed)."""
-import contextlib, http.client, importlib.util, io, pathlib, sys, tarfile, tempfile, urllib.error
+import contextlib, gzip, http.client, importlib.util, io, pathlib, sys, tarfile, tempfile, urllib.error
 
 HERE = pathlib.Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location("update", HERE.parent / "bin" / "update.py")
@@ -14,7 +14,7 @@ REQ = {"guarded": b"#!/bin/sh\n", "bin/render.py": b"", "bin/update.py": b"", "c
 def archive(files, top="guarded-opencode-0.2.0", extra=None):
     """A .tar.gz as GitHub builds it: one top folder. `extra` is a list of ready-made (TarInfo, bytes|None) entries."""
     buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w:gz") as t:
+    with gzip.GzipFile(fileobj=buf, mode="wb", mtime=0) as gz, tarfile.open(fileobj=gz, mode="w") as t:   # mtime=0: the same files always give the same bytes (and so the same checksum)
         for name, data in files.items():
             ti = tarfile.TarInfo(f"{top}/{name}")
             ti.size, ti.mode = len(data), 0o755 if name == "guarded" else 0o644
@@ -58,10 +58,12 @@ def installed(version="0.1.0", **extra):
     return d
 
 
-def run_main(root, files, version="0.2.0", args=("--yes",), tty=False, answer="y", sums=None):
+def run_main(root, files, version="0.2.0", args=("--yes",), tty=False, answer="y", sums=None, unverified_ok=True):
     """Run update.main() with the release lookup and download replaced. Returns (stop message or None, archive downloads).
     sums: None = the release publishes no checksum; "good" = a correct one; or any text to serve as the checksum file."""
     calls = []
+    if sums is None and unverified_ok and "--yes" in args:
+        args = (*args, "--allow-unverified")        # most tests are about other things: let them use a release that has no checksum
     data = archive(files)
     # when a checksum is published the archive comes from the release asset; the tag archive then holds DIFFERENT (wrong) content, so a test notices the wrong source
     tag_data = data if sums is None else archive({**files, "docs/GUARDS.md": b"FROM THE TAG ARCHIVE, SHOULD NOT BE INSTALLED\n"})
@@ -347,7 +349,7 @@ check("a correct published checksum lets the update through, from the release fi
 check("... and what is installed comes from that file, not the tag archive", b"FROM THE TAG" not in (root / "docs/GUARDS.md").read_bytes())
 good = update.hashlib.sha256(archive(new)).hexdigest()
 for label, text in (("upper case", good.upper() + "  NAME\n"), ("binary mode (*name)", good + " *NAME\n"), ("CRLF line ends", good + "  NAME\r\n"),
-                    ("several files, ours second", "0" * 64 + "  other.tar.gz\n" + good + "  NAME\n"), ("a lone hash", good + "\n")):
+                    ("several files, ours second", "0" * 64 + "  other.tar.gz\n" + good + "  NAME\n")):
     root = installed()
     msg, _ = run_main(root, new, sums=text)
     check(f"accepted checksum format: {label}", msg is None and (root / "VERSION").read_text() == "0.2.0\n", msg)
@@ -355,35 +357,61 @@ root = installed()
 msg, calls = run_main(root, new, sums="0" * 64 + "  NAME\n")
 check("refused: the download does not match the published checksum", msg is not None and "does not match" in msg and (root / "VERSION").read_text() == "0.1.0\n", msg)
 for label, bad_sum in (("empty", ""), ("not hex", "zz" * 32 + "  NAME\n"), ("too short", "ab" * 10 + "  NAME\n"), ("63 digits", "a" * 63 + "  NAME\n"), ("65 digits", "a" * 65 + "  NAME\n"),
-                       ("a sha-512 value", "a" * 128 + "  NAME\n"), ("for a different file", good + "  other.tar.gz\n" + good + "  third.tar.gz\n")):
+                       ("a sha-512 value", "a" * 128 + "  NAME\n"), ("for a different file", good + "  other.tar.gz\n" + good + "  third.tar.gz\n"),
+                       ("a lone hash with no file name", good + "\n"), ("two lines for our file", good + "  NAME\n" + "0" * 64 + "  NAME\n"), ("two asterisks", good + " **NAME\n")):
     root = installed()
     msg, _ = run_main(root, new, sums=bad_sum)
-    check(f"refused: a checksum file that is {label}", msg is not None and "does not contain a SHA-256" in msg and (root / "VERSION").read_text() == "0.1.0\n", msg)
+    check(f"refused: a checksum file that is {label}", msg is not None and "exactly one SHA-256 line" in msg and (root / "VERSION").read_text() == "0.1.0\n", msg)
 root = installed()
 msg, calls = run_main(root, new)
-check("no published checksum: it still updates, from the tag archive", msg is None and calls == ["https://example.invalid/x.tar.gz"] and (root / "VERSION").read_text() == "0.2.0\n", calls)
+check("no published checksum: with --allow-unverified it updates, from the tag archive", msg is None and calls == ["https://example.invalid/x.tar.gz"] and (root / "VERSION").read_text() == "0.2.0\n", calls)
+root = installed()
+msg, calls = run_main(root, new, unverified_ok=False)
+check("refused: --yes alone will not install a release without a checksum", msg is not None and "--allow-unverified" in msg and calls == [] and (root / "VERSION").read_text() == "0.1.0\n", msg)
+root = installed()
+msg, calls = run_main(root, new, args=(), tty=True, answer="y")
+check("at the prompt a release without a checksum can be installed (the list says it is unverified)", msg is None and len(calls) == 1 and (root / "VERSION").read_text() == "0.2.0\n", msg)
 for code in (403, 429, 500):
     root = installed()
     update.resolve_release = lambda: ("0.2.0", "https://example.invalid/x.tar.gz")
-    def checksum_error(url, limit=update.MAX_BYTES, code=code):
+    asked = []
+    def checksum_error(url, limit=update.MAX_BYTES, code=code, asked=asked):
+        asked.append(url)
         if url.endswith(".sha256"):
             raise update.urllib.error.HTTPError(url, code, "Error", {}, None)
         return archive(new)
     update.fetch = checksum_error
     with contextlib.redirect_stdout(io.StringIO()):
         msg = dies(update.main, ["--root", str(root), "--yes"])
-    check(f"a {code} fetching the checksum stops the update (it is not treated as 'no checksum')", msg is not None and "could not download" in msg and (root / "VERSION").read_text() == "0.1.0\n", msg)
+    check(f"a {code} fetching the checksum stops the update (it is not treated as 'no checksum')", msg is not None and "could not download" in msg and (root / "VERSION").read_text() == "0.1.0\n" and len(asked) == 1, (msg, asked))
 root = installed()
 update.resolve_release = lambda: ("0.2.0", "https://example.invalid/x.tar.gz")
 good_sum = update.hashlib.sha256(archive(new)).hexdigest() + "  guarded-opencode-0.2.0.tar.gz\n"
+asked2 = []
 def asset_missing(url, limit=update.MAX_BYTES):
+    asked2.append(url)
     if url.endswith(".sha256"):
         return good_sum.encode()
     raise update.urllib.error.HTTPError(url, 404, "Not Found", {}, None)    # checksum published, archive file missing: must NOT fall back to the unverified tag archive
 update.fetch = asset_missing
 with contextlib.redirect_stdout(io.StringIO()):
     msg = dies(update.main, ["--root", str(root), "--yes"])
-check("refused: a checksum is published but its archive file is missing (no fallback)", msg is not None and "could not download" in msg and (root / "VERSION").read_text() == "0.1.0\n", msg)
+check("refused: a checksum is published but its archive file is missing (no fallback)", msg is not None and "could not download" in msg and (root / "VERSION").read_text() == "0.1.0\n" and len(asked2) == 2 and not any("archive/refs/tags" in u or "example.invalid" in u for u in asked2), (msg, asked2))
+# the REAL fetch path: a 404 on the checksum, reached through the real opener, is "no checksum" and nothing else
+class Opener404:
+    def open(self, req, timeout=None):
+        if req.full_url.endswith(".sha256"):
+            raise update.urllib.error.HTTPError(req.full_url, 404, "Not Found", {}, None)
+        return FakeResponse("https://codeload.github.com/x")
+update.OPENER = Opener404()
+update.fetch = real_fetch
+try:
+    with contextlib.redirect_stdout(io.StringIO()):
+        data_, verified_ = update.download_release("0.2.0", "https://github.com/x/tag.tar.gz", allow_unverified=True)
+        msg404 = dies(update.download_release, "0.2.0", "https://github.com/x/tag.tar.gz")
+finally:
+    update.OPENER = real_opener
+check("the real fetch: a 404 on the checksum means 'unverified', allowed only with consent", verified_ is False and msg404 is not None and "--allow-unverified" in msg404, msg404)
 huge = []
 def capped(url, limit=update.MAX_BYTES):
     huge.append(limit)
