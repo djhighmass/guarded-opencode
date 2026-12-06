@@ -111,6 +111,12 @@ o=json.loads(open(sys.argv[1]).read().replace("__REAL_HOME__",sys.argv[2]))
 print(json.dumps({"package":sys.argv[3],"options":o}))' "$G/config/sandbox.json" "$REAL_HOME" "$STATE/plugins/sandbox-mode"
 }
 
+only_installer_bin() {   # succeeds only if $1 is a readable, real (not linked) folder whose entries are all a real, not linked, folder named bin. Anything unclear: fails, so the folder is flagged.
+  [[ -d "$1" && ! -L "$1" && -r "$1" && -x "$1" ]] || return 1
+  ( shopt -s dotglob nullglob
+    for e in "$1"/*; do [[ "${e##*/}" == bin && -d "$e" && ! -L "$e" ]] || exit 1; done )
+}
+
 check_project() {
   if [[ $ANYDIR == 0 ]]; then
     case "$PROJECT" in
@@ -124,8 +130,8 @@ check_project() {
     while :; do
       for f in opencode.json opencode.jsonc .opencode; do
         [[ -e "$p/$f" ]] || continue
-        # OpenCode's own installer puts the program in ~/.opencode/bin. A real .opencode folder holding nothing but bin is not settings.
-        if [[ "$f" == .opencode && -d "$p/$f" && ! -L "$p/$f" && -z "$(find "$p/$f" -mindepth 1 -maxdepth 1 ! -name bin -print -quit 2>/dev/null)" ]]; then continue; fi
+        # OpenCode's own installer puts the program in ~/.opencode/bin. Only in YOUR home folder, and only a real folder holding nothing but a real bin folder, is not settings.
+        if [[ "$f" == .opencode && "$p" == "$REAL_HOME" ]] && only_installer_bin "$p/$f"; then continue; fi
         found+=("$p/$f")
       done
       [[ "$p" == / ]] && break
