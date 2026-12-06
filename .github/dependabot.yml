@@ -1,0 +1,7 @@
+# Keeps the pinned commit of actions/checkout current (opens a pull request; nothing is merged automatically).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
