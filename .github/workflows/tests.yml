@@ -1,0 +1,33 @@
+# Runs the tests that need no network and no OpenCode: shell syntax, Python syntax, and the two test files.
+# `guarded check` (the fake-model audit) is NOT run here: it needs OpenCode installed.
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read          # nothing here needs to write to the repository
+
+concurrency:              # a newer push to the same pull request cancels the older run
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04    # fixed, so the Python version does not change under us (24.04 is also what docs/KNOWN-GAPS.md says was tested)
+    timeout-minutes: 10
+    steps:
+      # Actions are pinned to a full commit, not a tag, so a moved tag cannot change what runs. The comment says which release it is.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Shell syntax
+        run: bash -n guarded
+      - name: Python syntax
+        run: git ls-files -z '*.py' | xargs -0 python3 -I -m py_compile      # every tracked .py file, in any folder
+      - name: Update tests
+        run: python3 -I checks/update_test.py
+      - name: Launcher tests
+        run: python3 -I checks/launcher_test.py
