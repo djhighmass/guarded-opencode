@@ -122,7 +122,12 @@ check_project() {
   if [[ $TRUSTCFG == 0 ]]; then
     local found=() p="$PROJECT" f
     while :; do
-      for f in opencode.json opencode.jsonc .opencode; do [[ -e "$p/$f" ]] && found+=("$p/$f"); done
+      for f in opencode.json opencode.jsonc .opencode; do
+        [[ -e "$p/$f" ]] || continue
+        # OpenCode's own installer puts the program in ~/.opencode/bin. A real .opencode folder holding nothing but bin is not settings.
+        if [[ "$f" == .opencode && -d "$p/$f" && ! -L "$p/$f" && -z "$(find "$p/$f" -mindepth 1 -maxdepth 1 ! -name bin -print -quit 2>/dev/null)" ]]; then continue; fi
+        found+=("$p/$f")
+      done
       [[ "$p" == / ]] && break
       p="$(dirname "$p")"
     done
