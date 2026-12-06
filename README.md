@@ -211,6 +211,7 @@ Nothing is written into your project folders by this tool.
 | `config/sandbox.json` | options for the sandbox plugin (protected folders, network mode) |
 | `config/plugins.tsv` | pinned plugins: context-mode (checksum) and the sandbox plugin (commit) |
 | `checks/` | the fake-model audit and its test calls, and `update_test.py` (tests for `guarded update`) and `launcher_test.py` (tests for the settings-folder check) |
+| `.github/workflows/tests.yml` | runs the no-network tests on every pull request and push to `main` (not `guarded check`, which needs OpenCode) |
 | `docs/` | `GUARDS`, `REVIEWING`, `PRIVACY`, `KNOWN-GAPS`, `ALTERNATIVES`, `FINDINGS`, `RELEASING` (for the maintainer) |
 
 ## Contributing
