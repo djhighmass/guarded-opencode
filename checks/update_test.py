@@ -7,6 +7,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location("update", HERE.parent / "bin" / "update.py")
 update = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(update)
+real_resolve = update.resolve_release     # run_main() replaces update.resolve_release; the release-lookup tests need the real one
 
 REQ = {"guarded": b"#!/bin/sh\n", "bin/render.py": b"", "bin/update.py": b"", "config/base.jsonc": b"", "VERSION": b"0.2.0\n"}
 
@@ -29,7 +30,7 @@ def dies(fn, *args):
     try:
         fn(*args)
     except SystemExit as e:
-        return str(e.code)
+        return e.code if isinstance(e.code, int) else str(e.code)   # a real exit status stays an int: sys.exit("10") is NOT the same as sys.exit(10)
     return None
 
 
@@ -195,7 +196,7 @@ check("refused: VERSION does not match the release tag", msg is not None and "in
 msg, _ = run_main(root, {k: v for k, v in REQ.items() if k != "config/base.jsonc"})
 check("refused: archive missing a required file", msg is not None and "does not look like" in msg, msg)
 msg, _ = run_main(root, new, args=("--check",))
-check("--check changes nothing", msg is None and (root / "VERSION").read_text() == "0.1.0\n")
+check("--check changes nothing (and says an update is available: status 10)", msg == 10 and (root / "VERSION").read_text() == "0.1.0\n", msg)
 msg, _ = run_main(root, new, args=())
 check("no terminal and no --yes: refuses to write", msg is not None and "not a terminal" in msg and (root / "VERSION").read_text() == "0.1.0\n", msg)
 msg, _ = run_main(root, new, args=(), tty=True, answer="n")
@@ -438,6 +439,95 @@ except ValueError:
     check("the real fetch enforces a size limit", True)
 finally:
     update.OPENER = real_opener
+
+# --- latest release: the API limit fallback, and --check exit codes ---
+TAG_URL = "https://github.com/djhighmass/guarded-opencode/releases/tag/"
+class PageOpener:
+    def __init__(self, final=None, error=None): self.final, self.error, self.asked = final, error, []
+    def open(self, req, timeout=None):
+        self.asked.append(req.full_url)
+        if self.error: raise self.error
+        return FakeResponse(self.final)
+def api_error(code):
+    def f(url, limit=update.MAX_BYTES): raise update.urllib.error.HTTPError(url, code, "x", {}, None)
+    return f
+def resolve_with(api, opener):
+    update.fetch, update.OPENER = api, opener
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            try:
+                return real_resolve(), None
+            except SystemExit as e:
+                return None, str(e.code)
+    finally:
+        update.fetch, update.OPENER = real_fetch, real_opener
+for code in (403, 429):
+    op = PageOpener(TAG_URL + "v0.2.0")
+    got, msg = resolve_with(api_error(code), op)
+    check(f"API refuses with {code}: the latest tag is read from the releases page", got == ("0.2.0", "https://github.com/djhighmass/guarded-opencode/archive/refs/tags/v0.2.0.tar.gz") and op.asked == [update.LATEST_PAGE], (got, msg, op.asked))
+for label, final, words in (("a release page of another repository", "https://github.com/evil/repo/releases/tag/v9.9.9", "unexpected address"),
+                            ("no release at all (the list page)", "https://github.com/djhighmass/guarded-opencode/releases", "no release"),
+                            ("a tag that is not a plain version", TAG_URL + "v1.0.0-rc1", "unexpected address"),
+                            ("plain http", "http://github.com/djhighmass/guarded-opencode/releases/tag/v0.2.0", "unexpected address")):
+    got, msg = resolve_with(api_error(403), PageOpener(final))
+    check(f"refused after an API limit: the page says {label}", got is None and isinstance(msg, str) and words in msg and "Nothing was changed" in msg, (got, msg))
+got, msg = resolve_with(api_error(403), PageOpener(error=update.urllib.error.URLError("offline")))
+check("API limit and the releases page unreachable: a plain message, nothing guessed", got is None and msg is not None and "try again later" in msg, (got, msg))
+for code in (500, 502):
+    op = PageOpener(TAG_URL + "v0.2.0")
+    got, msg = resolve_with(api_error(code), op)
+    check(f"a {code} from the API does NOT fall back to the page", got is None and msg is not None and op.asked == [], (got, msg, op.asked))
+op = PageOpener(TAG_URL + "v0.2.0")
+got, msg = resolve_with(api_error(404), op)
+check("a 404 from the API still says no release / renamed, and does not fall back", got is None and "404" in (msg or "") and op.asked == [], (got, msg))
+root = installed()
+msg, calls = run_main(root, new, args=("--check",))
+check("--check with an update available exits with status 10 and changes nothing", msg == 10 and (root / "VERSION").read_text() == "0.1.0\n", msg)
+root = installed("0.2.0")
+msg, calls = run_main(root, new, args=("--check",))
+check("--check when up to date exits normally (0)", msg is None and calls == [], msg)
+root = installed()
+msg, _ = run_main(root, new, args=("--check",), sums="0" * 64 + "  NAME\n")
+check("--check with a failure exits with a message (status 1), not 10", isinstance(msg, str) and "does not match" in msg, msg)
+root = installed()
+msg, _ = run_main(root, new)
+check("without --check an available update is applied and exits normally", msg is None and (root / "VERSION").read_text() == "0.2.0\n", msg)
+
+root = installed()
+msg, calls = run_main(root, new, args=("--check", "--yes"), unverified_ok=False)
+check("--check --yes on a release without a checksum still reaches status 10 (--check writes nothing)", msg == 10 and (root / "VERSION").read_text() == "0.1.0\n", msg)
+root = installed()
+msg, calls = run_main(root, new, args=("--yes",), unverified_ok=False)
+check("... while --yes alone (which would write) is still refused", isinstance(msg, str) and "--allow-unverified" in msg, msg)
+
+# the REAL opener (with our https-only redirect handler) following a real 302 from a stand-in network layer
+class FakeNet(update.urllib.request.HTTPSHandler):
+    def __init__(self, routes): super().__init__(); self.routes = routes; self.seen = []
+    def https_open(self, req):
+        self.seen.append(req.full_url)
+        kind, where = self.routes.get(req.full_url, ("200", None))
+        hdrs = update.http.client.HTTPMessage()
+        if kind == "302":
+            hdrs["Location"] = where
+        resp = update.urllib.response.addinfourl(io.BytesIO(b"<html></html>"), hdrs, req.full_url, int(kind))
+        resp.msg = "Found" if kind == "302" else "OK"
+        return resp
+def page_through_real_opener(routes):
+    net = FakeNet(routes)
+    saved = update.OPENER
+    update.OPENER = update.urllib.request.build_opener(update.HttpsOnlyRedirects, net)
+    try:
+        return update.latest_tag_from_page(), None, net.seen
+    except (ValueError, OSError) as e:
+        return None, e, net.seen
+    finally:
+        update.OPENER = saved
+tag, err, seen = page_through_real_opener({update.LATEST_PAGE: ("302", TAG_URL + "v0.3.1")})
+check("the real opener follows the releases page redirect to the tag page", tag == "v0.3.1" and seen == [update.LATEST_PAGE, TAG_URL + "v0.3.1"], (tag, err, seen))
+tag, err, seen = page_through_real_opener({update.LATEST_PAGE: ("302", "http://github.com/djhighmass/guarded-opencode/releases/tag/v0.3.1")})
+check("the real opener refuses a redirect to http:// before requesting it", tag is None and err is not None and seen == [update.LATEST_PAGE], (tag, err, seen))
+tag, err, seen = page_through_real_opener({update.LATEST_PAGE: ("302", "https://github.com/djhighmass/guarded-opencode/releases")})
+check("the real opener: a repository with no release ends on the list page and says so", tag is None and "no release" in str(err), (tag, err))
 
 # --- file modes: only a missing exec bit on an executable counts, and other modes are kept ---
 root = installed("0.2.0")

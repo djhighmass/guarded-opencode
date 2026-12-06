@@ -2,7 +2,7 @@
 """guarded update: download the latest RELEASE of guarded-opencode from GitHub, show what would change, and replace the files only if you say yes.
 
 Usage:  guarded update [--check] [--yes] [--allow-unverified]
-  --check             only show what would change; change nothing
+  --check             only show what would change; change nothing. Exit status: 10 = an update is available; 0 = up to date (or a git clone, which is not checked here: use git); any other status = an error
   --yes               do not ask before writing (for scripts); refuses a release that publishes no checksum...
   --allow-unverified  ...unless you also pass this
 
@@ -69,6 +69,23 @@ def parse_version(v):
     return tuple(map(int, m.groups())) if m else None
 
 
+LATEST_PAGE = f"https://github.com/{REPO}/releases/latest"
+TAG_PAGE_RE = re.compile(r"https://github\.com/" + re.escape(REPO) + r"/releases/tag/(v[0-9]+\.[0-9]+\.[0-9]+)")
+
+
+def latest_tag_from_page():
+    """The API allows few requests an hour per address. The public releases page has no such limit: it redirects to .../releases/tag/<latest tag>."""
+    req = urllib.request.Request(LATEST_PAGE, headers={"User-Agent": "guarded-opencode"})
+    with OPENER.open(req, timeout=60) as r:
+        final = r.geturl()
+    m = TAG_PAGE_RE.fullmatch(final)
+    if m:
+        return m.group(1)
+    if final == f"https://github.com/{REPO}/releases":
+        raise ValueError("it shows no release (none has been published yet?)")
+    raise ValueError(f"it led to an unexpected address ({final!r}); the repository may have been renamed or moved")
+
+
 def resolve_release():
     """Ask GitHub for the latest release. Returns (version, archive_url), for example ("0.2.0", "https://.../v0.2.0.tar.gz")."""
     try:
@@ -77,7 +94,13 @@ def resolve_release():
         if e.code == 404:
             die("GitHub answered 404 for the releases of this project. Either no release has been published yet (so there is nothing to update to), "
                 "or the repository was renamed or made private. Nothing was changed.")
-        die(f"could not read the latest release from GitHub: {e}")
+        if e.code not in (403, 429):
+            die(f"could not read the latest release from GitHub: {e}")
+        print(f"GitHub's API refused the request ({e.code}, usually its hourly limit for your network address); reading the public releases page instead.")
+        try:
+            tag = latest_tag_from_page()
+        except (OSError, ValueError, http.client.HTTPException) as e2:
+            die(f"could not read the latest release from GitHub ({e}; and from the releases page: {e2}). If this is the hourly limit, try again later. Nothing was changed.")
     except (OSError, ValueError, AttributeError, http.client.HTTPException) as e:
         die(f"could not read the latest release from GitHub: {e}")
     if not (isinstance(tag, str) and TAG_RE.fullmatch(tag)):
@@ -275,7 +298,7 @@ def update_locked(a, root):
         return
 
     try:
-        data, verified = download_release(version, url, allow_unverified=a.allow_unverified or not a.yes)
+        data, verified = download_release(version, url, allow_unverified=a.allow_unverified or a.check or not a.yes)   # --check writes nothing, so it can always look
         files = read_tree(data)
     except (OSError, ValueError, http.client.HTTPException) as e:
         die(f"could not download release {version}: {e}")
@@ -302,8 +325,8 @@ def update_locked(a, root):
     print("\nFiles marked 'changed' are REPLACED by the release's version. If you edited one of them (for example config/allow.txt or config/base.jsonc),")
     print("your copy is saved first in .update-backup/<date-time>/ inside this folder. Nothing is deleted; history, sign-ins, saved settings and plugins are not touched.")
     if a.check:
-        print("(--check: nothing was changed)")
-        return
+        print("(--check: nothing was changed. An update is available: exit status 10.)")
+        sys.exit(10)
     if not a.yes:
         if not sys.stdin.isatty():
             die("not a terminal, so I cannot ask. Re-run with --yes if you want it applied.")

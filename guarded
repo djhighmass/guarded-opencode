@@ -29,7 +29,7 @@ usage() {
   cat <<'USAGE'
 guarded [options]                     start OpenCode in the current folder (the folder you are in is the project)
 guarded install | uninstall           add or remove the `guarded` command in ~/.local/bin (a symlink; no sudo)
-guarded update [--check] [--yes]      download the latest release, show what changes, ask first (a git clone: use git pull)
+guarded update [--check] [--yes]      download the latest release, show what changes, ask first (--check: exit 10 = update available)
 guarded models                        list model names and what each provider says it does with your data
 guarded check [options]               test the guards with a fake model (nothing leaves this machine)
 guarded plugin NAME [--check]        install (or only check) a pinned plugin: context-mode or sandbox-mode
