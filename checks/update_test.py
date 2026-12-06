@@ -58,11 +58,20 @@ def installed(version="0.1.0", **extra):
     return d
 
 
-def run_main(root, files, version="0.2.0", args=("--yes",), tty=False, answer="y"):
-    """Run update.main() with the release lookup and download replaced. Returns (stop message or None, calls to fetch)."""
+def run_main(root, files, version="0.2.0", args=("--yes",), tty=False, answer="y", sums=None):
+    """Run update.main() with the release lookup and download replaced. Returns (stop message or None, archive downloads).
+    sums: None = the release publishes no checksum; "good" = a correct one; or any text to serve as the checksum file."""
     calls = []
+    data = archive(files)
     update.resolve_release = lambda: (version, "https://example.invalid/x.tar.gz")
-    update.fetch = lambda url: (calls.append(url), archive(files))[1]
+    def fake_fetch(url):
+        if url.endswith(".sha256"):
+            if sums is None:
+                raise update.urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+            return (update.hashlib.sha256(data).hexdigest() + "  guarded-opencode-x.tar.gz\n" if sums == "good" else sums).encode()
+        calls.append(url)
+        return data
+    update.fetch = fake_fetch
     class Stdin:   # a stand-in for stdin that says whether it is a terminal, whatever the test is run from
         def isatty(self): return tty
     saved_stdin = update.sys.stdin
@@ -327,6 +336,31 @@ try:
 finally:
     update.os.replace = real_replace2
 check("an interrupt right after the first replace does not claim nothing changed", msg is not None and "Nothing was changed" not in msg and "again" in msg, msg)
+
+# --- checksum ---
+root = installed()
+msg, calls = run_main(root, new, sums="good")
+check("a correct published checksum lets the update through", msg is None and (root / "VERSION").read_text() == "0.2.0\n" and len(calls) == 1 and "releases/download/v0.2.0/" in calls[0], calls)
+root = installed()
+msg, calls = run_main(root, new, sums="0" * 64 + "  x\n")
+check("refused: the download does not match the published checksum", msg is not None and "does not match" in msg and (root / "VERSION").read_text() == "0.1.0\n", msg)
+for label, bad_sum in (("empty", ""), ("not hex", "zz" * 32), ("too short", "ab" * 10)):
+    root = installed()
+    msg, _ = run_main(root, new, sums=bad_sum)
+    check(f"refused: a checksum file that is {label}", msg is not None and "not a SHA-256" in msg and (root / "VERSION").read_text() == "0.1.0\n", msg)
+root = installed()
+msg, calls = run_main(root, new)
+check("no published checksum: it still updates, from the tag archive", msg is None and calls == ["https://example.invalid/x.tar.gz"] and (root / "VERSION").read_text() == "0.2.0\n", calls)
+root = installed()
+update.resolve_release = lambda: ("0.2.0", "https://example.invalid/x.tar.gz")
+def checksum_server_error(url):
+    if url.endswith(".sha256"):
+        raise update.urllib.error.HTTPError(url, 500, "Server Error", {}, None)
+    return archive(new)
+update.fetch = checksum_server_error
+with contextlib.redirect_stdout(io.StringIO()):
+    msg = dies(update.main, ["--root", str(root), "--yes"])
+check("a server error fetching the checksum stops the update (it is not treated as 'no checksum')", msg is not None and "could not download" in msg and (root / "VERSION").read_text() == "0.1.0\n", msg)
 
 # --- file modes: only a missing exec bit on an executable counts, and other modes are kept ---
 root = installed("0.2.0")

@@ -1,7 +1,10 @@
 # Known gaps
 
-- **Updates are not signed or checksummed.** `guarded update` fetches the latest release over https and shows a file list, but the files run the next time you start `guarded`, and
-  `guarded check` runs them too, so it cannot detect a malicious release. You are trusting whoever can publish releases of this repository.
+- **Updates are checksummed, not signed.** `guarded update` fetches the latest release over https and shows a file list. When the release publishes a SHA-256 checksum
+  (see `docs/RELEASING.md`) the download must match it, which catches a damaged or swapped download. A release without a checksum is still accepted (it says so), and an older
+  `guarded` that has no checksum check never verifies anything, so your first update to a checksummed release is unchecked. The checksum comes from the same place as the archive,
+  so it is not protection against a malicious release: the files run the next time you start `guarded`, and `guarded check` runs them too, so it cannot detect one either.
+  You are trusting whoever can publish releases of this repository.
 - **`guarded update` limits.** (1) If an update is interrupted (power loss, Termux killed) the install can be part old, part new. It says so when it can, and `VERSION` is
   written last so running `guarded update` again finishes the job after a process is interrupted, but nothing stops you starting `guarded` in between. Files are not flushed to disk before `VERSION` is written: after a power loss, `VERSION` can be new while earlier files are old, and `guarded update` then prints "Already up to date." or stops with "not a plain release number". Delete `VERSION` and run `guarded update` again to reinstall.
   (2) It cannot tell your edits from the release's changes, so an edited `config/allow.txt` or `config/base.jsonc` is replaced (your copy is saved in `.update-backup/`).

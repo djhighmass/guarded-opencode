@@ -8,6 +8,8 @@ Usage:  guarded update [--check] [--yes]
 What it does and does not do:
 - It asks GitHub which release is the latest (a tag such as v0.2.0), then fetches that tag's archive: one file, over https, read into memory.
   It never follows the main branch. If no release exists yet it stops.
+- If the release publishes a SHA-256 checksum (guarded-opencode-X.Y.Z.tar.gz.sha256 next to the release's archive), the download must match it or nothing is written.
+  The checksum comes from the same place as the archive: it catches a damaged or swapped download, not a release published by someone you should not trust.
 - It refuses anything unexpected in that file (absolute paths, "..", links, devices, too many or too large files, a VERSION that does not match the tag).
 - It lists every file that is new or different, and asks before writing.
 - It writes only inside this tool's folder, one file at a time, after checking every destination first, and writes VERSION last (so a failed update is
@@ -19,7 +21,7 @@ What it does and does not do:
   it saves your current copy to .update-backup/<date-time>/ in this folder, so you can restore or re-apply your edit. Run `guarded check` afterwards.
 - A folder made with `git clone` is not touched: it tells you to run `git pull` instead.
 """
-import argparse, fcntl, gzip, http.client, io, json, os, pathlib, re, shutil, sys, tarfile, tempfile, time, urllib.error, urllib.request, zlib
+import argparse, fcntl, gzip, hashlib, http.client, io, json, os, pathlib, re, shutil, sys, tarfile, tempfile, time, urllib.error, urllib.request, zlib
 
 REPO = "djhighmass/guarded-opencode"
 LATEST_API = f"https://api.github.com/repos/{REPO}/releases/latest"
@@ -78,6 +80,29 @@ def resolve_release():
     if not (isinstance(tag, str) and TAG_RE.fullmatch(tag)):
         die("no usable release found. Nothing was changed. (Releases are named like v0.2.0.)")
     return tag[1:], f"https://github.com/{REPO}/archive/refs/tags/{tag}.tar.gz"
+
+
+def download_release(version, tag_url):
+    """Fetch the release archive. If the release publishes a checksum, the download must match it. Returns the archive bytes."""
+    asset = f"https://github.com/{REPO}/releases/download/v{version}/guarded-opencode-{version}.tar.gz"
+    try:
+        listed = fetch(asset + ".sha256").decode("ascii", errors="replace").split()
+    except urllib.error.HTTPError as e:
+        if e.code != 404:
+            raise
+        print("This release has no published checksum, so the download cannot be verified (see docs/KNOWN-GAPS.md).")
+        print(f"Downloading {tag_url} ...")
+        return fetch(tag_url)
+    expected = listed[0].lower() if listed else ""
+    if not re.fullmatch(r"[0-9a-f]{64}", expected):
+        die("the release's checksum file is not a SHA-256 value; refusing. Nothing was changed.")
+    print(f"Downloading {asset} ...")
+    data = fetch(asset)
+    got = hashlib.sha256(data).hexdigest()
+    if got != expected:
+        die(f"the download does not match the published checksum (expected {expected}, got {got}); refusing. Nothing was changed.")
+    print(f"Checksum verified (sha256 {got[:16]}...).")
+    return data
 
 
 def read_tree(data):
@@ -234,11 +259,10 @@ def update_locked(a, root):
         print("Already up to date." if h == parse_version(version) else "Your version is newer than the latest release; nothing to do.")
         return
 
-    print(f"Downloading {url} ...")
     try:
-        files = read_tree(fetch(url))
+        files = read_tree(download_release(version, url))
     except (OSError, ValueError, http.client.HTTPException) as e:
-        die(f"could not download {url}: {e}")
+        die(f"could not download release {version}: {e}")
     for need in REQUIRED:
         if need not in files:
             die(f"the download does not look like guarded-opencode (missing {need}); nothing was changed")
