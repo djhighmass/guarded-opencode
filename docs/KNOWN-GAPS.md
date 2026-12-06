@@ -1,6 +1,6 @@
 # Known gaps
 
-- **Updates are checksummed, not signed.** `guarded update` fetches the latest release over https and shows a file list. When the release publishes a SHA-256 checksum
+- **Updates are not signed; a published checksum only catches a damaged download.** `guarded update` fetches the latest release over https and shows a file list. When the release publishes a SHA-256 checksum
   (see `docs/RELEASING.md`) the download must match it, which catches a damaged or swapped download. A release without a checksum is still accepted (it says so), and an older
   `guarded` that has no checksum check never verifies anything, so your first update to a checksummed release is unchecked. The checksum comes from the same place as the archive,
   so it is not protection against a malicious release: the files run the next time you start `guarded`, and `guarded check` runs them too, so it cannot detect one either.

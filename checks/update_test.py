@@ -63,14 +63,17 @@ def run_main(root, files, version="0.2.0", args=("--yes",), tty=False, answer="y
     sums: None = the release publishes no checksum; "good" = a correct one; or any text to serve as the checksum file."""
     calls = []
     data = archive(files)
+    # when a checksum is published the archive comes from the release asset; the tag archive then holds DIFFERENT (wrong) content, so a test notices the wrong source
+    tag_data = data if sums is None else archive({**files, "docs/GUARDS.md": b"FROM THE TAG ARCHIVE, SHOULD NOT BE INSTALLED\n"})
     update.resolve_release = lambda: (version, "https://example.invalid/x.tar.gz")
-    def fake_fetch(url):
+    def fake_fetch(url, limit=update.MAX_BYTES):
         if url.endswith(".sha256"):
             if sums is None:
                 raise update.urllib.error.HTTPError(url, 404, "Not Found", {}, None)
-            return (update.hashlib.sha256(data).hexdigest() + "  guarded-opencode-x.tar.gz\n" if sums == "good" else sums).encode()
+            name = f"guarded-opencode-{version}.tar.gz"
+            return (update.hashlib.sha256(data).hexdigest() + f"  {name}\n" if sums == "good" else sums.replace("NAME", name)).encode()
         calls.append(url)
-        return data
+        return data if "releases/download" in url else tag_data
     update.fetch = fake_fetch
     class Stdin:   # a stand-in for stdin that says whether it is a terminal, whatever the test is run from
         def isatty(self): return tty
@@ -140,7 +143,7 @@ except update.urllib.error.HTTPError as e:
     check("refused: a redirect to http:// before it is requested", "non-https" in str(e.reason))
 check("a redirect to https:// is allowed", handler.redirect_request(req, None, 302, "Found", {}, "https://codeload.github.com/x") is not None)
 real_fetch = update.fetch
-def not_found(url): raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+def not_found(url, limit=update.MAX_BYTES): raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
 update.fetch = not_found
 msg = dies(update.resolve_release)
 update.fetch = real_fetch
@@ -217,7 +220,7 @@ check("an install with no VERSION file (older copy) can be updated", msg is None
 # --- a broken connection mid-download is a plain message ---
 root = installed()
 update.resolve_release = lambda: ("0.2.0", "https://example.invalid/x.tar.gz")
-def cut_off(url): raise http.client.IncompleteRead(b"ab")
+def cut_off(url, limit=update.MAX_BYTES): raise http.client.IncompleteRead(b"ab")
 update.fetch = cut_off
 with contextlib.redirect_stdout(io.StringIO()):
     msg = dies(update.main, ["--root", str(root), "--yes"])
@@ -340,27 +343,73 @@ check("an interrupt right after the first replace does not claim nothing changed
 # --- checksum ---
 root = installed()
 msg, calls = run_main(root, new, sums="good")
-check("a correct published checksum lets the update through", msg is None and (root / "VERSION").read_text() == "0.2.0\n" and len(calls) == 1 and "releases/download/v0.2.0/" in calls[0], calls)
+check("a correct published checksum lets the update through, from the release file", msg is None and (root / "VERSION").read_text() == "0.2.0\n" and len(calls) == 1 and "releases/download/v0.2.0/guarded-opencode-0.2.0.tar.gz" == calls[0].split("github.com/djhighmass/guarded-opencode/")[-1], calls)
+check("... and what is installed comes from that file, not the tag archive", b"FROM THE TAG" not in (root / "docs/GUARDS.md").read_bytes())
+good = update.hashlib.sha256(archive(new)).hexdigest()
+for label, text in (("upper case", good.upper() + "  NAME\n"), ("binary mode (*name)", good + " *NAME\n"), ("CRLF line ends", good + "  NAME\r\n"),
+                    ("several files, ours second", "0" * 64 + "  other.tar.gz\n" + good + "  NAME\n"), ("a lone hash", good + "\n")):
+    root = installed()
+    msg, _ = run_main(root, new, sums=text)
+    check(f"accepted checksum format: {label}", msg is None and (root / "VERSION").read_text() == "0.2.0\n", msg)
 root = installed()
-msg, calls = run_main(root, new, sums="0" * 64 + "  x\n")
+msg, calls = run_main(root, new, sums="0" * 64 + "  NAME\n")
 check("refused: the download does not match the published checksum", msg is not None and "does not match" in msg and (root / "VERSION").read_text() == "0.1.0\n", msg)
-for label, bad_sum in (("empty", ""), ("not hex", "zz" * 32), ("too short", "ab" * 10)):
+for label, bad_sum in (("empty", ""), ("not hex", "zz" * 32 + "  NAME\n"), ("too short", "ab" * 10 + "  NAME\n"), ("63 digits", "a" * 63 + "  NAME\n"), ("65 digits", "a" * 65 + "  NAME\n"),
+                       ("a sha-512 value", "a" * 128 + "  NAME\n"), ("for a different file", good + "  other.tar.gz\n" + good + "  third.tar.gz\n")):
     root = installed()
     msg, _ = run_main(root, new, sums=bad_sum)
-    check(f"refused: a checksum file that is {label}", msg is not None and "not a SHA-256" in msg and (root / "VERSION").read_text() == "0.1.0\n", msg)
+    check(f"refused: a checksum file that is {label}", msg is not None and "does not contain a SHA-256" in msg and (root / "VERSION").read_text() == "0.1.0\n", msg)
 root = installed()
 msg, calls = run_main(root, new)
 check("no published checksum: it still updates, from the tag archive", msg is None and calls == ["https://example.invalid/x.tar.gz"] and (root / "VERSION").read_text() == "0.2.0\n", calls)
+for code in (403, 429, 500):
+    root = installed()
+    update.resolve_release = lambda: ("0.2.0", "https://example.invalid/x.tar.gz")
+    def checksum_error(url, limit=update.MAX_BYTES, code=code):
+        if url.endswith(".sha256"):
+            raise update.urllib.error.HTTPError(url, code, "Error", {}, None)
+        return archive(new)
+    update.fetch = checksum_error
+    with contextlib.redirect_stdout(io.StringIO()):
+        msg = dies(update.main, ["--root", str(root), "--yes"])
+    check(f"a {code} fetching the checksum stops the update (it is not treated as 'no checksum')", msg is not None and "could not download" in msg and (root / "VERSION").read_text() == "0.1.0\n", msg)
 root = installed()
 update.resolve_release = lambda: ("0.2.0", "https://example.invalid/x.tar.gz")
-def checksum_server_error(url):
+good_sum = update.hashlib.sha256(archive(new)).hexdigest() + "  guarded-opencode-0.2.0.tar.gz\n"
+def asset_missing(url, limit=update.MAX_BYTES):
     if url.endswith(".sha256"):
-        raise update.urllib.error.HTTPError(url, 500, "Server Error", {}, None)
-    return archive(new)
-update.fetch = checksum_server_error
+        return good_sum.encode()
+    raise update.urllib.error.HTTPError(url, 404, "Not Found", {}, None)    # checksum published, archive file missing: must NOT fall back to the unverified tag archive
+update.fetch = asset_missing
 with contextlib.redirect_stdout(io.StringIO()):
     msg = dies(update.main, ["--root", str(root), "--yes"])
-check("a server error fetching the checksum stops the update (it is not treated as 'no checksum')", msg is not None and "could not download" in msg and (root / "VERSION").read_text() == "0.1.0\n", msg)
+check("refused: a checksum is published but its archive file is missing (no fallback)", msg is not None and "could not download" in msg and (root / "VERSION").read_text() == "0.1.0\n", msg)
+huge = []
+def capped(url, limit=update.MAX_BYTES):
+    huge.append(limit)
+    return b"a" * 10
+update.fetch = capped
+try:
+    with contextlib.redirect_stdout(io.StringIO()):
+        update.download_release("0.2.0", "https://example.invalid/x.tar.gz")
+except SystemExit:
+    pass
+check("the checksum file is fetched with a small size cap", huge and huge[0] <= 4096, huge)
+class Endless:       # a server that sends 5000 bytes: fine for the archive limit, too big for a 4096-byte limit
+    def geturl(self): return "https://github.com/x"
+    def read(self, n): return b"a" * min(n, 5000)
+    def __enter__(self): return self
+    def __exit__(self, *a): return False
+class EndlessOpener:
+    def open(self, req, timeout=None): return Endless()
+update.OPENER = EndlessOpener()
+try:
+    real_fetch("https://github.com/x", limit=4096)
+    check("the real fetch enforces a size limit", False)
+except ValueError:
+    check("the real fetch enforces a size limit", True)
+finally:
+    update.OPENER = real_opener
 
 # --- file modes: only a missing exec bit on an executable counts, and other modes are kept ---
 root = installed("0.2.0")

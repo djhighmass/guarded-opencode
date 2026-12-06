@@ -6,9 +6,10 @@ Usage:  guarded update [--check] [--yes]
   --yes     do not ask before writing (for scripts)
 
 What it does and does not do:
-- It asks GitHub which release is the latest (a tag such as v0.2.0), then fetches that tag's archive: one file, over https, read into memory.
+- It asks GitHub which release is the latest (a tag such as v0.2.0), then fetches that release's archive: one file, over https, read into memory.
   It never follows the main branch. If no release exists yet it stops.
-- If the release publishes a SHA-256 checksum (guarded-opencode-X.Y.Z.tar.gz.sha256 next to the release's archive), the download must match it or nothing is written.
+- If the release publishes a SHA-256 checksum (guarded-opencode-X.Y.Z.tar.gz.sha256 next to the release's archive file guarded-opencode-X.Y.Z.tar.gz), it downloads that
+  archive file and it must match the checksum or nothing is written. With no checksum published it falls back to the tag's archive and says so.
   The checksum comes from the same place as the archive: it catches a damaged or swapped download, not a release published by someone you should not trust.
 - It refuses anything unexpected in that file (absolute paths, "..", links, devices, too many or too large files, a VERSION that does not match the tag).
 - It lists every file that is new or different, and asks before writing.
@@ -16,7 +17,8 @@ What it does and does not do:
   retried next time). It never deletes files, and the updater itself never runs anything it downloaded. Your history, sign-ins, saved settings and downloaded
   plugins live outside this folder and are not touched.
 - BUT the next time you start `guarded` it runs the files it just wrote, and so does `guarded check`, which therefore cannot detect a bad release. Releases are
-  not signed or checksummed: the only protection is https plus your trust in whoever can publish a release here, and the file list this command shows you.
+  not signed. A published checksum only catches a damaged or swapped download. The protection is https, that checksum, your trust in whoever can publish a release here,
+  and the file list this command shows you.
 - A file you edited INSIDE this folder (for example config/allow.txt or config/base.jsonc) is replaced by the release's version. Before replacing anything
   it saves your current copy to .update-backup/<date-time>/ in this folder, so you can restore or re-apply your edit. Run `guarded check` afterwards.
 - A folder made with `git clone` is not touched: it tells you to run `git pull` instead.
@@ -47,16 +49,16 @@ class HttpsOnlyRedirects(urllib.request.HTTPRedirectHandler):
 OPENER = urllib.request.build_opener(HttpsOnlyRedirects)
 
 
-def fetch(url):
-    """Download one https address into memory. Raises ValueError, an OSError (URLError) or http.client.HTTPException on any problem."""
+def fetch(url, limit=MAX_BYTES):
+    """Download one https address into memory (at most `limit` bytes). Raises ValueError, an OSError (URLError) or http.client.HTTPException on any problem."""
     if not url.startswith("https://"):
         raise ValueError(f"only https:// addresses are allowed (got {url!r})")
     req = urllib.request.Request(url, headers={"User-Agent": "guarded-opencode"})
     with OPENER.open(req, timeout=60) as r:
         if not r.geturl().startswith("https://"):   # belt and braces: the redirect handler already refuses http://
             raise ValueError(f"the server redirected to a non-https address ({r.geturl()!r})")
-        data = r.read(MAX_BYTES + 1)
-    if len(data) > MAX_BYTES:
+        data = r.read(limit + 1)
+    if len(data) > limit:
         raise ValueError("the download is larger than expected")
     return data
 
@@ -84,18 +86,26 @@ def resolve_release():
 
 def download_release(version, tag_url):
     """Fetch the release archive. If the release publishes a checksum, the download must match it. Returns the archive bytes."""
-    asset = f"https://github.com/{REPO}/releases/download/v{version}/guarded-opencode-{version}.tar.gz"
+    name = f"guarded-opencode-{version}.tar.gz"
+    asset = f"https://github.com/{REPO}/releases/download/v{version}/{name}"
+    print(f"Looking for a checksum at {asset}.sha256 ...")
     try:
-        listed = fetch(asset + ".sha256").decode("ascii", errors="replace").split()
+        text = fetch(asset + ".sha256", limit=4096).decode("ascii", errors="replace")
     except urllib.error.HTTPError as e:
         if e.code != 404:
             raise
         print("This release has no published checksum, so the download cannot be verified (see docs/KNOWN-GAPS.md).")
         print(f"Downloading {tag_url} ...")
         return fetch(tag_url)
-    expected = listed[0].lower() if listed else ""
-    if not re.fullmatch(r"[0-9a-f]{64}", expected):
-        die("the release's checksum file is not a SHA-256 value; refusing. Nothing was changed.")
+    expected = None   # the line for OUR file, in sha256sum's format "<64 hex digits>  <file name>" (a lone hash on a single line is accepted too)
+    lines = [l.split() for l in text.splitlines() if l.strip()]
+    for tok in lines:
+        if len(tok) == 2 and tok[1].lstrip("*") == name:
+            expected = tok[0].lower()
+        elif len(tok) == 1 and len(lines) == 1:
+            expected = tok[0].lower()
+    if not (expected and re.fullmatch(r"[0-9a-f]{64}", expected)):
+        die(f"the release's checksum file does not contain a SHA-256 for {name}; refusing. Nothing was changed.")
     print(f"Downloading {asset} ...")
     data = fetch(asset)
     got = hashlib.sha256(data).hexdigest()

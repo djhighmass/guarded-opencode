@@ -179,7 +179,7 @@ Nothing is written into your project folders by this tool.
   `guarded check` cannot catch a bad release (still run it: it catches honest mistakes). If you installed with `git clone`, it tells you to use `git pull` instead.
   **If you edited a file inside this folder** (for example `config/allow.txt` or `config/base.jsonc`), the update replaces it with the release's version. It first saves your copy
   in `.update-backup/<date-time>/` in this folder, so you can restore it or re-apply your edit. Your history, sign-ins, saved settings and plugins live outside this folder and are not touched.
-  Releases are not signed. When a release publishes a SHA-256 checksum, `guarded update` checks the download against it (it says when there is none). The protection is https, that checksum, the list it shows you, and your trust in whoever can publish releases of this repository, as when you first downloaded it.
+  Releases are not signed. When a release publishes a SHA-256 checksum, `guarded update` checks the download against it (it says when there is none); that only catches a damaged or swapped download, not a malicious publisher. The protection is https, that checksum, the list it shows you, and your trust in whoever can publish releases of this repository, as when you first downloaded it.
 - **Uninstall:** `guarded uninstall` (removes the link), `guarded reset --all` (removes history and downloaded plugins), then delete this folder. It changed nothing else.
   (OpenCode, Ollama and bubblewrap are yours to remove separately.)
 
