@@ -5,7 +5,7 @@
 | **Hosted model** (anything except `--local`) | every request | everything the agent reads: your prompts, file contents, command output, screen text, names of other people it sees |
 | **Local model** (`--local`, Ollama on this machine) | never | nothing leaves; Ollama must be installed and running on 127.0.0.1 |
 | Web search (on by default; `--no-web` turns it off) | when you approve a search | the query and your IP address, to search.parallel.ai |
-| `guarded update` and `guarded plugin` downloads | when you run them | your IP address and the name `guarded-opencode`, to api.github.com, github.com and codeload.github.com (plugins: the npm registry); nothing from your projects |
+| `guarded update` and `guarded plugin` downloads | when you run them | your IP address and the name `guarded-opencode`, to api.github.com, github.com, codeload.github.com and GitHub's release-file host (githubusercontent.com): up to three requests per update (release lookup, checksum, archive; each download may be redirected to GitHub's file host); an up-to-date run makes only the lookup (plugins: the npm registry); nothing from your projects |
 | Any command or script you approve | when you approve | whatever it can read and send; approvals are not a sandbox |
 | OpenCode itself | not audited | updates, sharing and warming are switched off; that is not proof of silence |
 

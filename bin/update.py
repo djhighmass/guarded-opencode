@@ -1,25 +1,30 @@
 #!/usr/bin/env python3
 """guarded update: download the latest RELEASE of guarded-opencode from GitHub, show what would change, and replace the files only if you say yes.
 
-Usage:  guarded update [--check] [--yes]
-  --check   only show what would change; change nothing
-  --yes     do not ask before writing (for scripts)
+Usage:  guarded update [--check] [--yes] [--allow-unverified]
+  --check             only show what would change; change nothing
+  --yes               do not ask before writing (for scripts); refuses a release that publishes no checksum...
+  --allow-unverified  ...unless you also pass this
 
 What it does and does not do:
-- It asks GitHub which release is the latest (a tag such as v0.2.0), then fetches that tag's archive: one file, over https, read into memory.
+- It asks GitHub which release is the latest (a tag such as v0.2.0), then fetches that release's archive (and its checksum file, if published): over https, read into memory.
   It never follows the main branch. If no release exists yet it stops.
+- If the release publishes a SHA-256 checksum (guarded-opencode-X.Y.Z.tar.gz.sha256 next to the release's archive file guarded-opencode-X.Y.Z.tar.gz), it downloads that
+  archive file and it must match the checksum or nothing is written. With no checksum published it falls back to the tag's archive and says so.
+  The checksum comes from the same place as the archive: it catches a damaged or swapped download, not a release published by someone you should not trust.
 - It refuses anything unexpected in that file (absolute paths, "..", links, devices, too many or too large files, a VERSION that does not match the tag).
 - It lists every file that is new or different, and asks before writing.
 - It writes only inside this tool's folder, one file at a time, after checking every destination first, and writes VERSION last (so a failed update is
   retried next time). It never deletes files, and the updater itself never runs anything it downloaded. Your history, sign-ins, saved settings and downloaded
   plugins live outside this folder and are not touched.
 - BUT the next time you start `guarded` it runs the files it just wrote, and so does `guarded check`, which therefore cannot detect a bad release. Releases are
-  not signed or checksummed: the only protection is https plus your trust in whoever can publish a release here, and the file list this command shows you.
+  not signed. A published checksum only catches a damaged or swapped download. The protection is https, that checksum, your trust in whoever can publish a release here,
+  and the file list this command shows you.
 - A file you edited INSIDE this folder (for example config/allow.txt or config/base.jsonc) is replaced by the release's version. Before replacing anything
   it saves your current copy to .update-backup/<date-time>/ in this folder, so you can restore or re-apply your edit. Run `guarded check` afterwards.
 - A folder made with `git clone` is not touched: it tells you to run `git pull` instead.
 """
-import argparse, fcntl, gzip, http.client, io, json, os, pathlib, re, shutil, sys, tarfile, tempfile, time, urllib.error, urllib.request, zlib
+import argparse, fcntl, gzip, hashlib, http.client, io, json, os, pathlib, re, shutil, sys, tarfile, tempfile, time, urllib.error, urllib.request, zlib
 
 REPO = "djhighmass/guarded-opencode"
 LATEST_API = f"https://api.github.com/repos/{REPO}/releases/latest"
@@ -45,16 +50,16 @@ class HttpsOnlyRedirects(urllib.request.HTTPRedirectHandler):
 OPENER = urllib.request.build_opener(HttpsOnlyRedirects)
 
 
-def fetch(url):
-    """Download one https address into memory. Raises ValueError, an OSError (URLError) or http.client.HTTPException on any problem."""
+def fetch(url, limit=MAX_BYTES):
+    """Download one https address into memory (at most `limit` bytes). Raises ValueError, an OSError (URLError) or http.client.HTTPException on any problem."""
     if not url.startswith("https://"):
         raise ValueError(f"only https:// addresses are allowed (got {url!r})")
     req = urllib.request.Request(url, headers={"User-Agent": "guarded-opencode"})
     with OPENER.open(req, timeout=60) as r:
         if not r.geturl().startswith("https://"):   # belt and braces: the redirect handler already refuses http://
             raise ValueError(f"the server redirected to a non-https address ({r.geturl()!r})")
-        data = r.read(MAX_BYTES + 1)
-    if len(data) > MAX_BYTES:
+        data = r.read(limit + 1)
+    if len(data) > limit:
         raise ValueError("the download is larger than expected")
     return data
 
@@ -78,6 +83,40 @@ def resolve_release():
     if not (isinstance(tag, str) and TAG_RE.fullmatch(tag)):
         die("no usable release found. Nothing was changed. (Releases are named like v0.2.0.)")
     return tag[1:], f"https://github.com/{REPO}/archive/refs/tags/{tag}.tar.gz"
+
+
+def download_release(version, tag_url, allow_unverified=False):
+    """Fetch the release archive. If the release publishes a checksum, the download must match it. Returns (archive bytes, verified).
+    A release with no checksum is only used if allow_unverified is true (you are at the prompt, or you passed --allow-unverified)."""
+    name = f"guarded-opencode-{version}.tar.gz"
+    asset = f"https://github.com/{REPO}/releases/download/v{version}/{name}"
+    print(f"Looking for a checksum at {asset}.sha256 ...")
+    try:
+        text = fetch(asset + ".sha256", limit=4096).decode("ascii", errors="replace")
+    except urllib.error.HTTPError as e:
+        if e.code != 404:
+            raise
+        if not allow_unverified:
+            die("this release has no published checksum, so the download cannot be verified, and --yes alone will not install it. Run it without --yes and read the list, "
+                "or add --allow-unverified. (A checksum file with the wrong name looks exactly like no checksum.) Nothing was changed.")
+        print("This release has no published checksum, so the download CANNOT BE VERIFIED (see docs/KNOWN-GAPS.md).")
+        print(f"Downloading {tag_url} ...")
+        return fetch(tag_url), False
+    ours = []   # lines for OUR file, in sha256sum's format "<64 hex digits>  <file name>" (a leading * on the name means binary mode)
+    for l in text.splitlines():
+        tok = l.split()
+        if len(tok) == 2 and (tok[1][1:] if tok[1].startswith("*") else tok[1]) == name:
+            ours.append(tok[0].lower())
+    if len(ours) != 1 or not re.fullmatch(r"[0-9a-f]{64}", ours[0]):
+        die(f"the release's checksum file must contain exactly one SHA-256 line for {name}; refusing. Nothing was changed.")
+    expected = ours[0]
+    print(f"Downloading {asset} ...")
+    data = fetch(asset)
+    got = hashlib.sha256(data).hexdigest()
+    if got != expected:
+        die(f"the download does not match the published checksum (expected {expected}, got {got}); refusing. Nothing was changed.")
+    print(f"Checksum verified (sha256 {got[:16]}...).")
+    return data, True
 
 
 def read_tree(data):
@@ -203,6 +242,7 @@ def main(argv=None):
     ap.add_argument("--root", required=True, help=argparse.SUPPRESS)
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--yes", action="store_true")
+    ap.add_argument("--allow-unverified", action="store_true", help="with --yes: also accept a release that publishes no checksum")
     a = ap.parse_args(argv)
     root = pathlib.Path(a.root).resolve()
 
@@ -234,11 +274,11 @@ def update_locked(a, root):
         print("Already up to date." if h == parse_version(version) else "Your version is newer than the latest release; nothing to do.")
         return
 
-    print(f"Downloading {url} ...")
     try:
-        files = read_tree(fetch(url))
+        data, verified = download_release(version, url, allow_unverified=a.allow_unverified or not a.yes)
+        files = read_tree(data)
     except (OSError, ValueError, http.client.HTTPException) as e:
-        die(f"could not download {url}: {e}")
+        die(f"could not download release {version}: {e}")
     for need in REQUIRED:
         if need not in files:
             die(f"the download does not look like guarded-opencode (missing {need}); nothing was changed")
@@ -256,7 +296,7 @@ def update_locked(a, root):
         check_destinations(root, changes)
     except OSError as e:
         die(f"could not check the destinations: {e}. Nothing was changed.")
-    print(f"\n{len(changes)} file(s) would be written inside {root}:")
+    print(f"\n{len(changes)} file(s) would be written inside {root}" + ("" if verified else " (from a download that could NOT be verified)") + ":")
     for rel, why in changes:
         print(f"  {why:8} {rel}")
     print("\nFiles marked 'changed' are REPLACED by the release's version. If you edited one of them (for example config/allow.txt or config/base.jsonc),")
