@@ -24,7 +24,7 @@ def parse_args(argv):
     p.add_argument("action", nargs="?", choices=["check"], help="the same as --check")
     p.add_argument("--check", action="store_true", help="only compare with the pinned values; download nothing")
     p.add_argument("--yes", action="store_true", help="do not ask before installing")
-    a = p.parse_args(argv)
+    a = p.parse_intermixed_args(argv)      # `check` may come before or after --yes
     a.check = a.check or a.action == "check"
     return a
 

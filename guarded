@@ -32,7 +32,7 @@ guarded install | uninstall           add or remove the `guarded` command in ~/.
 guarded update [--check] [--yes]      download the latest release, show what changes, ask first (--check: exit 10 = update available)
 guarded models                        list model names and what each provider says it does with your data
 guarded check [options]               test the guards with a fake model (nothing leaves this machine)
-guarded plugin NAME [--check] [--yes] install (or only check) a pinned plugin: context-mode or sandbox-mode
+guarded plugin NAME [check] [--yes]   install (or only check) a pinned plugin: context-mode or sandbox-mode
 guarded config [options]              print the settings that would be used
 guarded oc [options] -- <args>        run any opencode subcommand in the same guarded environment
 guarded where                         show the project folder and where settings and history are kept
@@ -57,7 +57,8 @@ case "${1:-}" in
   start|install|uninstall|update|models|check|plugin|config|oc|where|reset|help|-h|--help) cmd="$1"; shift ;;
 esac
 [[ "$cmd" == -h || "$cmd" == --help ]] && cmd=help
-[[ "$cmd" == update ]] && exec python3 -I "$G/bin/update.py" "$@" --root "$G"   # before the option loop: update has its own options
+[[ "$cmd" == update ]] && exec python3 -I "$G/bin/update.py" "$@" --root "$G"   # before the option loop: update and plugin have their own options
+[[ "$cmd" == plugin ]] && GUARDED_PLUGIN_DEST="$STATE/plugins" exec python3 -I "$G/bin/plugin.py" "$@"
 MODEL_ARG="deepseek"; LOCAL=""; CTX=65536; WEB=(); PLUGINS=(); PROV=(); REST=(); NOPLUG=0; SANDBOX=0; TRUSTCFG=0; ANYDIR=0; ALL=0; AUTO=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -229,8 +230,6 @@ PYEOF
     printf '%-20s %-42s %-6s %s\n' NAME MODEL IMAGES "DATA TERMS (as stated by OpenCode, 2026-12-02)"
     awk -F'\t' '$0 !~ /^#/ {printf "%-20s %-42s %-6s %s\n", $1, $2, $4, $3}' "$G/config/models.tsv"
     echo; echo "Free models change without notice. Check what exists now with: guarded oc -- models" ;;
-  plugin)
-    GUARDED_PLUGIN_DEST="$STATE/plugins" python3 -I "$G/bin/plugin.py" ${REST[@]+"${REST[@]}"} ;;   # plugin.py parses its own arguments
   install)
     dest="$REAL_HOME/.local/bin"; target="$dest/guarded"
     if [[ -e "$target" || -L "$target" ]]; then
