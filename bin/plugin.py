@@ -76,6 +76,20 @@ meta = json.loads(get(f"https://registry.npmjs.org/{name}/{version}"))
 reg_int, reg_lic, reg_node = meta["dist"].get("integrity"), meta.get("license"), (meta.get("engines") or {}).get("node")
 node = subprocess.run(["node", "--version"], capture_output=True, text=True).stdout.strip() if shutil.which("node") else "not found"
 print(f"{name}@{version}  licence: {reg_lic} (pinned: {lic})  needs node {reg_node}  your node: {node}")
+
+
+def node_too_old(have, want):
+    """True if `have` ("v24.23.0" or "not found") does not satisfy a simple ">=X.Y.Z" requirement. Anything we cannot read is not reported as too old."""
+    m_w = re.fullmatch(r">=\s*(\d+)\.(\d+)\.(\d+)", (want or "").strip())
+    if not m_w:
+        return False
+    m_h = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)", have)
+    return True if have == "not found" else (bool(m_h) and tuple(map(int, m_h.groups())) < tuple(map(int, m_w.groups())))
+
+
+node_problem = node_too_old(node, reg_node)
+if node_problem:
+    print(f"WARNING: this plugin needs node {reg_node} and yours is: {node}. It can be installed, but it may not work until you install a newer Node.")
 print(f"registry integrity matches the pinned value: {'YES' if reg_int == integrity else 'NO  <-- do not install'}")
 if reg_int != integrity:
     sys.exit(1)

@@ -73,7 +73,7 @@ while [[ $# -gt 0 ]]; do
     --all) ALL=1; shift ;;
     --auto) AUTO=1; shift ;;
     --yolo*|--dangerously*|--auto-*) die "unknown unsafe option; the only auto-approve switch is --auto (denied tools stay denied)" ;;
-    --) shift; REST=("$@"); break ;;
+    --) shift; REST+=("$@"); break ;;      # keep what came BEFORE the -- (for example the plugin name in: guarded plugin NAME -- --check)
     *) REST+=("$1"); shift ;;
   esac
 done
@@ -231,7 +231,14 @@ PYEOF
     echo; echo "Free models change without notice. Check what exists now with: guarded oc -- models" ;;
   plugin)
     name="${REST[0]:-}"; [[ -n "$name" ]] || die "usage: guarded plugin context-mode|sandbox-mode [--check]"
-    extra=(); if (( ${#REST[@]} > 1 )); then extra=("${REST[@]:1}"); fi
+    extra=()
+    for a in ${REST[@]+"${REST[@]:1}"}; do
+      case "$a" in   # also accept the word without dashes, and a typographic dash from copy and paste (en dash, em dash)
+        check|--check|–check|—check) extra+=(--check) ;;
+        yes|--yes|–yes|—yes) extra+=(--yes) ;;
+        *) extra+=("$a") ;;
+      esac
+    done
     python3 "$G/bin/plugin.py" --table "$G/config/plugins.tsv" --dest "$STATE/plugins" "$name" ${extra[@]+"${extra[@]}"} ;;
   install)
     dest="$REAL_HOME/.local/bin"; target="$dest/guarded"

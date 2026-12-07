@@ -91,5 +91,49 @@ if os.geteuid() != 0:
     code, out = start(unreadable)
     check("refused (fails closed): an unreadable ~/.opencode", code != 0 and refused(out), out)
 
+# --- `guarded plugin NAME ...`: the launcher must hand the plugin script the right words. A stand-in plugin.py records what it was given. ---
+import re, shutil
+def plugin_args(*args):
+    """Run a copy of the launcher with a stand-in bin/plugin.py; return (exit code, the words plugin.py received, or the launcher's message)."""
+    root = pathlib.Path(tempfile.mkdtemp()).resolve()
+    (root / "bin").mkdir()
+    shutil.copy(LAUNCHER, root / "guarded")
+    (root / "bin" / "plugin.py").write_text("import sys\nprint('GOT', *sys.argv[1:])\n")
+    home = root / "home"; home.mkdir()
+    env = {"PATH": os.environ["PATH"], "HOME": str(home), "GUARDED_STATE": str(home / "state")}
+    r = subprocess.run([str(root / "guarded"), "plugin", *args], cwd=home, env=env, capture_output=True, text=True, timeout=60)
+    out = r.stdout + r.stderr
+    got = [l[4:].split() for l in out.splitlines() if l.startswith("GOT ")]
+    return r.returncode, (got[0][-len(got[0]):] if got else out)
+def tail_after_name(got):
+    return got[got.index("context-mode") + 1:] if isinstance(got, list) and "context-mode" in got else got
+for label, args, want in (("--check", ("context-mode", "--check"), ["--check"]),
+                          ("the word check without dashes", ("context-mode", "check"), ["--check"]),
+                          ("an en dash from copy and paste", ("context-mode", "\u2013check"), ["--check"]),
+                          ("an em dash from copy and paste", ("context-mode", "\u2014check"), ["--check"]),
+                          ("the option before the name", ("--check", "context-mode"), ["--check"]),
+                          ("after a -- (the name before it must survive)", ("context-mode", "--", "--check"), ["--check"]),
+                          ("--yes", ("context-mode", "--yes"), ["--yes"]),
+                          ("the word yes without dashes", ("context-mode", "yes"), ["--yes"])):
+    code, got = plugin_args(*args)
+    ok = code == 0 and isinstance(got, list) and "context-mode" in got and want[0] in got
+    if label != "the option before the name":       # in that one the option comes first; in the others it must come right after the name
+        ok = ok and got[got.index("context-mode") + 1:] == want
+    check(f"plugin: {label} reaches plugin.py as {want}", ok, (code, got))
+code, got = plugin_args("context-mode", "--bogus")
+check("plugin: an option we do not know is passed through unchanged (plugin.py rejects it itself)", code == 0 and isinstance(got, list) and got[-1] == "--bogus", (code, got))
+code, got = plugin_args()
+check("plugin: no name gives the usage line and does not run plugin.py", code != 0 and isinstance(got, str) and "usage: guarded plugin" in got, (code, got))
+
+# --- node version check inside bin/plugin.py (the function is cut out of the script and run on its own) ---
+src = (LAUNCHER.parent / "bin" / "plugin.py").read_text()
+m = re.search(r"^def node_too_old.*?(?=^node_problem)", src, re.S | re.M)
+ns = {"re": re}
+exec(m.group(0), ns)
+too_old = ns["node_too_old"]
+for have, want, expect in (("not found", ">=24.15.0", True), ("v24.14.9", ">=24.15.0", True), ("v24.15.0", ">=24.15.0", False), ("v24.23.0", ">=24.15.0", False),
+                           ("v25.0.0", ">=24.15.0", False), ("v9.99.0", ">=24.15.0", True), ("v24.23.0", None, False), ("v24.23.0", ">=18 || >=20", False), ("garbage", ">=24.15.0", False), ("not found", None, False)):
+    check(f"node check: have {have!r}, needs {want!r} -> too old is {expect}", too_old(have, want) is expect, too_old(have, want))
+
 print("\nPASS: all launcher tests passed." if not failed else "\nFAIL: " + ", ".join(failed))
 sys.exit(1 if failed else 0)
