@@ -91,39 +91,46 @@ if os.geteuid() != 0:
     code, out = start(unreadable)
     check("refused (fails closed): an unreadable ~/.opencode", code != 0 and refused(out), out)
 
-# --- `guarded plugin NAME ...`: the launcher must hand the plugin script the right words. A stand-in plugin.py records what it was given. ---
+# --- `guarded plugin NAME ...`: the launcher must hand the plugin script only the words it should. A stand-in plugin.py records what it was given. ---
 import re, shutil
 def plugin_args(*args):
-    """Run a copy of the launcher with a stand-in bin/plugin.py; return (exit code, the words plugin.py received, or the launcher's message)."""
+    """Run a copy of the launcher with a stand-in bin/plugin.py. Returns (exit code, the words plugin.py received after the name (a list), or the launcher's message (a string))."""
     root = pathlib.Path(tempfile.mkdtemp()).resolve()
     (root / "bin").mkdir()
     shutil.copy(LAUNCHER, root / "guarded")
-    (root / "bin" / "plugin.py").write_text("import sys\nprint('GOT', *sys.argv[1:])\n")
+    (root / "bin" / "plugin.py").write_text("import sys\nprint('GOT')\nfor a in sys.argv[1:]: print('ARG', a)\n")   # one word per line, so spaces cannot confuse the test
     home = root / "home"; home.mkdir()
     env = {"PATH": os.environ["PATH"], "HOME": str(home), "GUARDED_STATE": str(home / "state")}
     r = subprocess.run([str(root / "guarded"), "plugin", *args], cwd=home, env=env, capture_output=True, text=True, timeout=60)
     out = r.stdout + r.stderr
-    got = [l[4:].split() for l in out.splitlines() if l.startswith("GOT ")]
-    return r.returncode, (got[0][-len(got[0]):] if got else out)
-def tail_after_name(got):
-    return got[got.index("context-mode") + 1:] if isinstance(got, list) and "context-mode" in got else got
+    if "GOT" not in out.splitlines():
+        return r.returncode, out
+    words = [l[4:] for l in out.splitlines() if l.startswith("ARG ")]
+    return r.returncode, words[words.index("context-mode") + 1:] if "context-mode" in words else words
 for label, args, want in (("--check", ("context-mode", "--check"), ["--check"]),
                           ("the word check without dashes", ("context-mode", "check"), ["--check"]),
                           ("an en dash from copy and paste", ("context-mode", "\u2013check"), ["--check"]),
                           ("an em dash from copy and paste", ("context-mode", "\u2014check"), ["--check"]),
-                          ("the option before the name", ("--check", "context-mode"), ["--check"]),
-                          ("after a -- (the name before it must survive)", ("context-mode", "--", "--check"), ["--check"]),
                           ("--yes", ("context-mode", "--yes"), ["--yes"]),
-                          ("the word yes without dashes", ("context-mode", "yes"), ["--yes"])):
+                          ("both options", ("context-mode", "check", "--yes"), ["--check", "--yes"]),
+                          ("no option at all", ("context-mode",), [])):
     code, got = plugin_args(*args)
-    ok = code == 0 and isinstance(got, list) and "context-mode" in got and want[0] in got
-    if label != "the option before the name":       # in that one the option comes first; in the others it must come right after the name
-        ok = ok and got[got.index("context-mode") + 1:] == want
-    check(f"plugin: {label} reaches plugin.py as {want}", ok, (code, got))
-code, got = plugin_args("context-mode", "--bogus")
-check("plugin: an option we do not know is passed through unchanged (plugin.py rejects it itself)", code == 0 and isinstance(got, list) and got[-1] == "--bogus", (code, got))
+    check(f"plugin: {label} reaches plugin.py as {want}", code == 0 and got == want, (code, got))
+for label, args in (("the bare word yes (it would skip the question)", ("context-mode", "yes")), ("a typed --table", ("context-mode", "--table", "/evil.tsv")),
+                    ("a typed --dest", ("context-mode", "--dest", "/x")), ("an abbreviation of --table", ("context-mode", "--ta", "/evil.tsv")),
+                    ("an unknown option", ("context-mode", "--bogus"))):
+    code, got = plugin_args(*args)
+    check(f"plugin: refused before plugin.py runs: {label}", code != 0 and isinstance(got, str) and "unknown option" in got, (code, got))
+for label, args in (("the option first", ("--check", "context-mode")), ("check first", ("check", "context-mode")), ("an en dash first", ("\u2013check", "context-mode")), ("a -- in the way (the option ends up first)", ("context-mode", "--", "--check"))):
+    code, got = plugin_args(*args)
+    check(f"plugin: {label} gives the 'name first' message", code != 0 and isinstance(got, str) and "plugin name first" in got, (code, got))
 code, got = plugin_args()
 check("plugin: no name gives the usage line and does not run plugin.py", code != 0 and isinstance(got, str) and "usage: guarded plugin" in got, (code, got))
+
+# plugin.py itself (defence in depth): an abbreviation such as --ta must not be accepted as --table. argparse fails before anything is read or downloaded.
+r = subprocess.run([sys.executable, "-I", str(LAUNCHER.parent / "bin" / "plugin.py"), "--table", "/nonexistent/real.tsv", "--dest", "/nonexistent/real", "context-mode", "--ta", "/evil.tsv"],
+                   capture_output=True, text=True, timeout=60)
+check("plugin.py rejects an abbreviated option (--ta) instead of treating it as --table", r.returncode == 2 and "unrecognized arguments" in r.stderr, (r.returncode, r.stderr[-200:]))
 
 # --- node version check inside bin/plugin.py (the function is cut out of the script and run on its own) ---
 src = (LAUNCHER.parent / "bin" / "plugin.py").read_text()
@@ -132,7 +139,9 @@ ns = {"re": re}
 exec(m.group(0), ns)
 too_old = ns["node_too_old"]
 for have, want, expect in (("not found", ">=24.15.0", True), ("v24.14.9", ">=24.15.0", True), ("v24.15.0", ">=24.15.0", False), ("v24.23.0", ">=24.15.0", False),
-                           ("v25.0.0", ">=24.15.0", False), ("v9.99.0", ">=24.15.0", True), ("v24.23.0", None, False), ("v24.23.0", ">=18 || >=20", False), ("garbage", ">=24.15.0", False), ("not found", None, False)):
+                           ("v25.0.0", ">=24.15.0", False), ("v9.99.0", ">=24.15.0", True), ("v24.23.0", None, False), ("v24.23.0", ">=18 || >=20", False), ("garbage", ">=24.15.0", False), ("not found", None, False),
+                           ("v24.14.0-rc.1", ">=24.15.0", True), ("v24.15.0-rc.1", ">=24.15.0", False), ("v24.23.0+build", ">=24.15.0", False), ("v23.9.9", ">=24", True), ("v24.0.0", ">=24", False),
+                           ("v24.14.0", ">=24.15", True), ("v24.15.0", ">=24.15", False), ("", ">=24.15.0", False), ("v24.0.0", ">=24.15.0 <26", False), ("v20.0.0", "^24.15.0", False)):
     check(f"node check: have {have!r}, needs {want!r} -> too old is {expect}", too_old(have, want) is expect, too_old(have, want))
 
 print("\nPASS: all launcher tests passed." if not failed else "\nFAIL: " + ", ".join(failed))

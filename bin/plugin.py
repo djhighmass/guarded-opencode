@@ -9,7 +9,7 @@ Nothing is run. Nothing is installed outside DIR.
 """
 import argparse, base64, hashlib, io, json, os, pathlib, re, shutil, subprocess, sys, tarfile, urllib.request
 
-p = argparse.ArgumentParser()
+p = argparse.ArgumentParser(allow_abbrev=False)
 p.add_argument("--table", required=True); p.add_argument("--dest", required=True); p.add_argument("name")
 p.add_argument("--check", action="store_true"); p.add_argument("--yes", action="store_true")
 a = p.parse_args()
@@ -79,17 +79,20 @@ print(f"{name}@{version}  licence: {reg_lic} (pinned: {lic})  needs node {reg_no
 
 
 def node_too_old(have, want):
-    """True if `have` ("v24.23.0" or "not found") does not satisfy a simple ">=X.Y.Z" requirement. Anything we cannot read is not reported as too old."""
-    m_w = re.fullmatch(r">=\s*(\d+)\.(\d+)\.(\d+)", (want or "").strip())
+    """True if `have` ("v24.23.0", "v24.14.0-rc.1" or "not found") does not satisfy a ">=X", ">=X.Y" or ">=X.Y.Z" requirement.
+    Any other requirement (ranges, ||, ^) or an unreadable version is NOT reported: we only warn when we are sure."""
+    m_w = re.fullmatch(r">=\s*(\d+)(?:\.(\d+))?(?:\.(\d+))?", (want or "").strip())
     if not m_w:
         return False
-    m_h = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)", have)
-    return True if have == "not found" else (bool(m_h) and tuple(map(int, m_h.groups())) < tuple(map(int, m_w.groups())))
+    if have == "not found":
+        return True
+    m_h = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)(?:[-+].*)?", have)       # a prerelease or build suffix (-rc.1) is ignored
+    return bool(m_h) and tuple(map(int, m_h.groups())) < tuple(int(x or 0) for x in m_w.groups())
 
 
 node_problem = node_too_old(node, reg_node)
 if node_problem:
-    print(f"WARNING: this plugin needs node {reg_node} and yours is: {node}. It can be installed, but it may not work until you install a newer Node.")
+    print(f"WARNING: this plugin needs node {reg_node}; " + ("Node was not found on this machine" if node == "not found" else f"yours is {node}") + ". It can still be installed, but it may not run until Node is installed or updated.")
 print(f"registry integrity matches the pinned value: {'YES' if reg_int == integrity else 'NO  <-- do not install'}")
 if reg_int != integrity:
     sys.exit(1)

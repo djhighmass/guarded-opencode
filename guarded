@@ -73,7 +73,7 @@ while [[ $# -gt 0 ]]; do
     --all) ALL=1; shift ;;
     --auto) AUTO=1; shift ;;
     --yolo*|--dangerously*|--auto-*) die "unknown unsafe option; the only auto-approve switch is --auto (denied tools stay denied)" ;;
-    --) shift; REST+=("$@"); break ;;      # keep what came BEFORE the -- (for example the plugin name in: guarded plugin NAME -- --check)
+    --) shift; REST=("$@"); break ;;
     *) REST+=("$1"); shift ;;
   esac
 done
@@ -231,12 +231,13 @@ PYEOF
     echo; echo "Free models change without notice. Check what exists now with: guarded oc -- models" ;;
   plugin)
     name="${REST[0]:-}"; [[ -n "$name" ]] || die "usage: guarded plugin context-mode|sandbox-mode [--check]"
+    [[ "$name" == -* || "$name" == check || "$name" == –* || "$name" == —* ]] && die "put the plugin name first, then the option: guarded plugin context-mode --check"
     extra=()
     for a in ${REST[@]+"${REST[@]:1}"}; do
-      case "$a" in   # also accept the word without dashes, and a typographic dash from copy and paste (en dash, em dash)
-        check|--check|–check|—check) extra+=(--check) ;;
-        yes|--yes|–yes|—yes) extra+=(--yes) ;;
-        *) extra+=("$a") ;;
+      case "$a" in   # only these two options may reach plugin.py, so nothing typed here can replace the pinned table or the install folder
+        check|--check|–check|—check) extra+=(--check) ;;   # the word without dashes, or a typographic dash from copy and paste (en dash, em dash)
+        --yes) extra+=(--yes) ;;                            # only the real flag: it skips the question, so it is never guessed from a plain word
+        *) die "guarded plugin: unknown option '$a'. Use: guarded plugin $name [--check] [--yes]" ;;
       esac
     done
     python3 "$G/bin/plugin.py" --table "$G/config/plugins.tsv" --dest "$STATE/plugins" "$name" ${extra[@]+"${extra[@]}"} ;;
