@@ -155,7 +155,7 @@ Without it, an approved command runs as you. With it, OpenCode's shell commands 
 ## Optional: context-mode
 context-mode keeps large tool output (including web search results) out of the model's context and stores it locally for search. It is **not bundled**: its licence
 (Elastic License 2.0) is free to use but is not open source, and it needs Node 24.15 or newer.
-- `guarded plugin context-mode --check` compares the npm registry with our pinned version and SHA-512. It downloads nothing.
+- `guarded plugin context-mode --check` (or `... check`) compares the npm registry with our pinned version and SHA-512. It downloads nothing.
 - `guarded plugin context-mode` shows what it will fetch, asks, verifies the checksum and unpacks into this tool's data folder only. No `sudo`, nothing is run.
 - After that, `guarded` loads it automatically (`--no-plugins` skips it). Re-run `guarded check`.
 - Side effect: results over about 16 KB are cut very short. In our test a web search result lost its URLs and a small model invented one. Ask it to search the stored result.
@@ -210,7 +210,7 @@ Nothing is written into your project folders by this tool.
 | `config/allow.txt` | your own narrow "always allow" shell patterns |
 | `config/sandbox.json` | options for the sandbox plugin (protected folders, network mode) |
 | `config/plugins.tsv` | pinned plugins: context-mode (checksum) and the sandbox plugin (commit) |
-| `checks/` | the fake-model audit and its test calls, and `update_test.py` (tests for `guarded update`) and `launcher_test.py` (tests for the settings-folder check) |
+| `checks/` | the fake-model audit and its test calls, and `update_test.py` (tests for `guarded update`) `launcher_test.py` (tests for the settings-folder check) and `plugin_test.py` (tests for `guarded plugin`) |
 | `.github/workflows/tests.yml` | runs the no-network tests on every pull request and push to `main` (not `guarded check`, which needs OpenCode) |
 | `docs/` | `GUARDS`, `REVIEWING`, `PRIVACY`, `KNOWN-GAPS`, `ALTERNATIVES`, `FINDINGS`, `RELEASING` (for the maintainer) |
 
