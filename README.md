@@ -155,7 +155,7 @@ Without it, an approved command runs as you. With it, OpenCode's shell commands 
 ## Optional: context-mode
 context-mode keeps large tool output (including web search results) out of the model's context and stores it locally for search. It is **not bundled**: its licence
 (Elastic License 2.0) is free to use but is not open source, and it needs Node 24.15 or newer.
-- `guarded plugin context-mode --check` (or `... check`) compares the npm registry with our pinned version and SHA-512. It downloads nothing.
+- `guarded plugin context-mode --check` (or `... check`) compares the npm registry with our pinned version and SHA-512. It downloads nothing. If Node is missing or older than the plugin needs, it prints a one-line warning.
 - `guarded plugin context-mode` shows what it will fetch, asks, verifies the checksum and unpacks into this tool's data folder only. No `sudo`, nothing is run.
 - After that, `guarded` loads it automatically (`--no-plugins` skips it). Re-run `guarded check`.
 - Side effect: results over about 16 KB are cut very short. In our test a web search result lost its URLs and a small model invented one. Ask it to search the stored result.

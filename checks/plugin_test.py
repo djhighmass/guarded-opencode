@@ -37,6 +37,15 @@ for argv, why in (((), "no plugin name"), (("context-mode", "yes"), "a bare yes 
                   (("context-mode", "--ch"), "no abbreviations"), (("context-mode", "--bogus"), "unknown option"), (("check", "context-mode"), "the name comes first")):
     check(f"refused: {' '.join(argv) or '(nothing)'}  ({why})", parsed(*argv) is None)
 
+# the Node warning: only a hint, so it only has to be right about the plain cases
+for have, needs, warns in (("not found", "node>=24.15.0", True), ("v24.14.9", "node>=24.15.0", True), ("v22.1.0", "node>=24.15.0", True), ("v24.15.0", "node>=24.15.0", False),
+                           ("v24.23.0", "node>=24.15.0", False), ("v25.0.0", "node>=24.15.0", False), ("v9.0.0", "node>=24.15.0", True),     # numbers, not text: 9 < 24
+                           ("v23.0.0", "node>=24", True), ("v24.0.0", "node>=24", False), ("v24.14.0", "node>=24.15", True),
+                           ("not found", "bubblewrap (Linux) or macOS; git", False), ("v1.0.0", "", False), ("garbage", "node>=24.15.0", False)):    # nothing to say: say nothing
+    got = plugin.node_warning(needs, have)
+    check(f"node warning: have {have!r}, needs {needs!r} -> {'warns' if warns else 'silent'}", bool(got) == warns, got)
+check("the warning names the version and what you have", "24.15.0" in plugin.node_warning("node>=24.15.0", "v22.1.0") and "v22.1.0" in plugin.node_warning("node>=24.15.0", "v22.1.0"))
+
 # main(): it must not run without the folder the launcher provides, and it reads the table that ships next to it (never one given on the command line)
 def main_says(argv, dest):
     with mock.patch.dict(os.environ):

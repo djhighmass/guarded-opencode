@@ -18,6 +18,18 @@ def get(url):
         return r.read()
 
 
+def node_warning(needs, have):
+    """A helpful line, or None. `needs` is the table's requirement ("node>=24.15.0"); `have` is `node --version` ("v24.23.0") or "not found".
+    Simple on purpose: it only warns about this one pitfall, and only when it is sure. It never stops an install."""
+    m = re.fullmatch(r"node>=(\d+)(?:\.(\d+))?(?:\.(\d+))?", needs.strip())
+    if not m:
+        return None
+    want = tuple(int(x or 0) for x in m.groups())
+    h = re.match(r"v?(\d+)\.(\d+)\.(\d+)", have)
+    if have == "not found" or (h and tuple(map(int, h.groups())) < want):
+        return f"WARNING: this plugin needs Node {needs.strip()[len('node>='):]} or newer and yours is: {have}. You can still install it, but it may not work until Node is installed or updated."
+
+
 def parse_args(argv):
     p = argparse.ArgumentParser(prog="guarded plugin", allow_abbrev=False)
     p.add_argument("name")
@@ -41,6 +53,10 @@ def main(argv=None):
     if not row:
         sys.exit(f"plugin: '{a.name}' is not in {table}")
     name, version, integrity, tarball, lic, needs = row[:6]
+    node = subprocess.run(["node", "--version"], capture_output=True, text=True).stdout.strip() if shutil.which("node") else "not found"
+    warning = node_warning(needs, node)
+    if warning:
+        print(warning)
     kind = row[6] if len(row) > 6 else "npm"
     if kind == "npm" and not re.fullmatch(r"https://registry\.npmjs\.org/[A-Za-z0-9@._/-]+\.tgz", tarball):
         sys.exit("plugin: tarball URL must be on registry.npmjs.org")
@@ -88,7 +104,6 @@ def main(argv=None):
         install_git()   # exits when done
     meta = json.loads(get(f"https://registry.npmjs.org/{name}/{version}"))
     reg_int, reg_lic, reg_node = meta["dist"].get("integrity"), meta.get("license"), (meta.get("engines") or {}).get("node")
-    node = subprocess.run(["node", "--version"], capture_output=True, text=True).stdout.strip() if shutil.which("node") else "not found"
     print(f"{name}@{version}  licence: {reg_lic} (pinned: {lic})  needs node {reg_node}  your node: {node}")
     print(f"registry integrity matches the pinned value: {'YES' if reg_int == integrity else 'NO  <-- do not install'}")
     if reg_int != integrity:
