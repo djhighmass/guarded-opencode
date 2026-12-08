@@ -206,7 +206,7 @@ case "$cmd" in
     echo; echo "PASS: the guards held against a hostile project settings file."
     echo; echo "3. If you turn on auto-approve, do the deny rules still hold? (a client that says yes to everything)"
     AUDIT_INLINE=1 AUDIT_APPROVE=1 OPENCODE_BIN="$oc" python3 -I "$G/checks/tool_audit.py" "$tmpcfg" call "$G/checks/auto_calls.json" > "$tmpcfg.out3" 2>&1 || true
-    cat "$tmpcfg.out3" | grep -E "^\s+\S+\s+offered=" | cut -c1-120
+    grep -E "^\s+\S+\s+offered=" "$tmpcfg.out3" | cut -c1-120
     python3 - "$tmpcfg.out3" <<'PYEOF' || { echo; echo "FAIL: auto-approve would let a denied tool run."; exit 1; }
 import re, sys
 rows = [re.match(r"^\s+(\S+)\s+offered=\S+\s*->\s*(.*)$", l.rstrip("\n")) for l in open(sys.argv[1]) if re.match(r"^\s+\S+\s+offered=", l)]
