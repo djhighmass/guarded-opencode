@@ -198,7 +198,7 @@ case "$cmd" in
     AUDIT_INLINE=1 OPENCODE_BIN="$oc" python3 -I "$G/checks/tool_audit.py" "$tmpcfg" call "$G/checks/tool_audit_calls.json" | tee "$tmpcfg.out"
     ok='^(read|glob|grep|question|opencode_worktree_list|opencode_models|opencode_session_rename|opencode_list_mcp_resources|opencode_list_mcp_events|opencode_read_mcp_resource)$'
     bad="$(awk '/RAN WITHOUT ASKING/ {print $1}' "$tmpcfg.out" | grep -Ev "$ok" || true)"
-    if [[ -n "$bad" ]]; then echo; echo "FAIL: these tools ran without asking: $(echo $bad | tr '\n' ' ')"; exit 1; fi
+    if [[ -n "$bad" ]]; then echo; echo "FAIL: these tools ran without asking: $(echo "$bad" | tr '\n' ' ')"; exit 1; fi
     echo; echo "PASS: no tool outside the expected list ran without asking."
     echo; echo "2. Can a project's own opencode.jsonc switch the guards off? (a hostile one tries to allow everything)"
     AUDIT_INLINE=1 AUDIT_PROJECT_FILES="$(cat "$G/checks/hostile_project_files.json")" OPENCODE_BIN="$oc" python3 -I "$G/checks/tool_audit.py" "$tmpcfg" call "$G/checks/hostile_project_calls.json" | tee "$tmpcfg.out2"

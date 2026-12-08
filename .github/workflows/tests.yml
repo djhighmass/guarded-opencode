@@ -25,6 +25,8 @@ jobs:
           persist-credentials: false
       - name: Shell syntax
         run: bash -n guarded
+      - name: Shellcheck
+        run: shellcheck guarded      # preinstalled on the runner; any finding fails the check
       - name: Python syntax
         run: git ls-files -z '*.py' | xargs -0 python3 -I -m py_compile      # every tracked .py file, in any folder
       - name: Update tests
