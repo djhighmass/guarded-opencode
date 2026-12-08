@@ -108,7 +108,7 @@ models and that the switch takes effect (the status bar changed). Other provider
 re-run the guard tests after a switch, but the rules are set for the whole session and do not depend on the model. Check the data terms first: a switch
 can move what the agent has already read to a provider that keeps it.
 
-**Continuing an earlier session:** `guarded resume` lists this folder's earlier sessions (the newest 100), newest first. Type a number to continue that one, press Enter for the newest, or `q` to quit. It needs a terminal. The options you give apply to this run, not to the old session: repeat `--model`, `--local`, `--allow-provider` or `--sandbox` if the session used them.
+**Continuing an earlier session:** `guarded resume` lists the earlier sessions of this project (the newest 100; OpenCode groups all the folders of a repository, so each line shows its folder), newest first. Type a number to continue that one, press Enter for the newest, or `q` to quit. It needs a terminal. A resumed session keeps the model it used (switch with `/models` inside OpenCode); `--model` only sets the default. Other options (`--local`, `--allow-provider`, `--sandbox`) apply to this run, so repeat them if the session used them.
 
 **Check the data terms before you choose a hosted model.** `deepseek` and `hy4` say they keep nothing and do not train on it. `iceman`, `seaglass` and
 `big-pickle` say they keep or use what you send; the NVIDIA `nemotron` models log it and say not to send personal data. These are the providers' own statements

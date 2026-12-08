@@ -43,6 +43,7 @@ check("ids that are not ses_<letters/digits> are dropped, a missing title is all
 nasty = row("zzz", "\x1b[2Jhello\x07\nworld\t" + "x" * 300, 5)
 t = resume.parse_sessions(json.dumps([nasty]))[0]["title"]
 check("titles lose escape and control characters, are one line and are cut short", all(c.isprintable() for c in t) and "\x1b" not in t and len(t) <= 80 and t.startswith("[2Jhello"), repr(t))
+check("a missing or odd folder does not crash it", all(resume.menu(resume.parse_sessions(json.dumps([dict(row("d", "t", 1), directory=d)]))) for d in (None, 5, "")))
 check("a title that is not text does not crash it", resume.parse_sessions(json.dumps([{"id": "ses_q", "title": 5, "updated": "soon"}]))[0]["id"] == "ses_q")
 
 # --- choose: Enter = newest, number = that one, q = quit, anything else is refused
@@ -57,8 +58,9 @@ for reply in ("0", "4", "abc", "1;ls", "--fork"):
         ok = True
     check(f"refused: {reply!r}", ok)
 
-# --- the menu shows a number, the title and no raw ids needed
+# --- the menu shows a number, the title and the folder (OpenCode lists a whole project, so sessions of sibling folders can appear)
 m = resume.menu(S)
+check("the menu shows each session's folder, cleaned like the title", "/x" in m and "\x1b" not in resume.menu(resume.parse_sessions(json.dumps([dict(row("e", "t", 1), directory="/a\x1b[2Jb")]))))
 check("the menu has one numbered line per session, newest first", m.splitlines()[0].lstrip().startswith("1") and "newest" in m.splitlines()[0] and len(m.splitlines()) == 3, m)
 
 
@@ -134,6 +136,7 @@ check("--auto is refused for resume, not silently dropped", r.returncode != 0 an
 home, r = run_no_terminal([])
 check("no sessions: a plain message, exit non-zero, nothing started", r.returncode != 0 and "no earlier sessions" in (r.stderr + r.stdout).lower() and calls(home) == [], (r.returncode, r.stderr[-200:]))
 home, code, out = run_on_terminal([OLD, MID, NEW], "")
+check("resume does not claim a model: the resumed session keeps its own", "model:" not in out and "keeps the model" in out, out[-400:])
 check("Enter resumes the newest session in OpenCode", code == 0 and any("--session ses_ccc" in c for c in calls(home)), (code, calls(home), out[-300:]))
 home, code, out = run_on_terminal([OLD, MID, NEW], "3")
 check("3 resumes the third (oldest) session", code == 0 and any("--session ses_aaa" in c for c in calls(home)), (code, calls(home), out[-300:]))

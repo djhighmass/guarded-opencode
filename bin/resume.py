@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Pick an earlier OpenCode session of this folder. Used by `guarded resume`.
 
-Reads `opencode session list --format json` on stdin, shows a numbered list (newest first) on the terminal, and prints the chosen session id on stdout.
+Reads `opencode session list --format json` on stdin (OpenCode lists the whole project, which can be several folders, so each line shows its folder), shows a numbered list (newest first) on the terminal, and prints the chosen session id on stdout.
 Enter = the newest, a number = that one, q = quit (prints nothing). It needs a terminal: it asks on /dev/tty, not on stdin.
 Only ids of the form ses_<letters and digits> are accepted, and titles are cleaned of control characters, so nothing in a session can reach the terminal or the command line.
 """
@@ -19,14 +19,15 @@ def parse_sessions(text):
     for s in data:
         if not isinstance(s, dict) or not re.fullmatch(r"ses_[A-Za-z0-9]+", str(s.get("id", ""))):
             continue
-        title = "".join(c if c.isprintable() else " " for c in str(s.get("title") or ""))
+        clean = lambda v: " ".join("".join(c if c.isprintable() else " " for c in str(v or "")).split())
+        title, folder = clean(s.get("title")), clean(s.get("directory"))
         updated = s.get("updated")
-        out.append({"id": s["id"], "title": " ".join(title.split())[:MAX_TITLE], "updated": updated if type(updated) in (int, float) and 0 < updated < 1e14 else 0})
+        out.append({"id": s["id"], "title": title[:MAX_TITLE], "folder": folder[:MAX_TITLE * 2], "updated": updated if type(updated) in (int, float) and 0 < updated < 1e14 else 0})
     return sorted(out, key=lambda s: s["updated"], reverse=True)
 
 
 def menu(sessions):
-    return "\n".join(f"  {i}) {s['title'] or '(no title)'}   {time.strftime('%Y-%m-%d %H:%M', time.localtime(s['updated'] / 1000)) if s['updated'] else ''}".rstrip()
+    return "\n".join(f"  {i}) {s['title'] or '(no title)'}   {s['folder']}   {time.strftime('%Y-%m-%d %H:%M', time.localtime(s['updated'] / 1000)) if s['updated'] else ''}".rstrip()
                      for i, s in enumerate(sessions, 1))
 
 
@@ -54,7 +55,7 @@ def main():
     except OSError:
         sys.exit("guarded: resume needs a terminal to ask which session you want.")
     with tin, tout:
-        print(f"Sessions in this folder, newest first:\n{menu(sessions)}", file=tout)
+        print(f"Sessions in this project (OpenCode groups a repository's folders), newest first:\n{menu(sessions)}", file=tout)
         while True:
             print(f"Resume which one? [1-{len(sessions)}, Enter = 1, q = quit] ", end="", file=tout, flush=True)
             try:
