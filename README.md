@@ -108,6 +108,8 @@ models and that the switch takes effect (the status bar changed). Other provider
 re-run the guard tests after a switch, but the rules are set for the whole session and do not depend on the model. Check the data terms first: a switch
 can move what the agent has already read to a provider that keeps it.
 
+**Continuing an earlier session:** `guarded resume` lists this folder's earlier sessions, newest first. Type a number to continue that one, press Enter for the newest, or `q` to quit. It needs a terminal, and it starts OpenCode the same guarded way as `guarded` does (same model options, e.g. `guarded resume --model iceman`).
+
 **Check the data terms before you choose a hosted model.** `deepseek` and `hy4` say they keep nothing and do not train on it. `iceman`, `seaglass` and
 `big-pickle` say they keep or use what you send; the NVIDIA `nemotron` models log it and say not to send personal data. These are the providers' own statements
 (OpenCode's documentation, 2026-12-02), not something we verified, and the free offers are temporary. Details: `docs/PRIVACY.md`.

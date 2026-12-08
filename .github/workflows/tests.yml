@@ -35,3 +35,5 @@ jobs:
         run: python3 -I checks/launcher_test.py
       - name: Plugin tests
         run: python3 -I checks/plugin_test.py
+      - name: Resume tests
+        run: python3 -I checks/resume_test.py
