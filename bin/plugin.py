@@ -19,12 +19,12 @@ def get(url):
 
 
 def node_warning(needs, have):
-    """A helpful line, or None. `needs` is the table's requirement ("node>=24.15.0"); `have` is `node --version` ("v24.23.0") or "not found".
+    """A helpful line, or None. `needs` is the table's requirement, written node>=X.Y.Z ("node>=24.15.0"); `have` is `node --version` ("v24.23.0") or "not found".
     Simple on purpose: it only warns about this one pitfall, and only when it is sure. It never stops an install."""
-    m = re.fullmatch(r"node>=(\d+)(?:\.(\d+))?(?:\.(\d+))?", needs.strip())
+    m = re.fullmatch(r"node>=(\d+)\.(\d+)\.(\d+)", needs.strip())
     if not m:
         return None
-    want = tuple(int(x or 0) for x in m.groups())
+    want = tuple(map(int, m.groups()))
     h = re.match(r"v?(\d+)\.(\d+)\.(\d+)", have)
     if have == "not found" or (h and tuple(map(int, h.groups())) < want):
         return f"WARNING: this plugin needs Node {needs.strip()[len('node>='):]} or newer and yours is: {have}. You can still install it, but it may not work until Node is installed or updated."
@@ -53,7 +53,7 @@ def main(argv=None):
     if not row:
         sys.exit(f"plugin: '{a.name}' is not in {table}")
     name, version, integrity, tarball, lic, needs = row[:6]
-    node = subprocess.run(["node", "--version"], capture_output=True, text=True).stdout.strip() if shutil.which("node") else "not found"
+    node = (subprocess.run(["node", "--version"], capture_output=True, text=True).stdout.strip() if shutil.which("node") else "") or "not found"      # a broken node prints nothing
     warning = node_warning(needs, node)
     if warning:
         print(warning)
