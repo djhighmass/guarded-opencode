@@ -31,3 +31,5 @@ jobs:
         run: python3 -I checks/update_test.py
       - name: Launcher tests
         run: python3 -I checks/launcher_test.py
+      - name: Plugin tests
+        run: python3 -I checks/plugin_test.py
