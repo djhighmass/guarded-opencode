@@ -1,3 +1,4 @@
+# needs: free text; write a Node requirement exactly as node>=X.Y.Z (e.g. node>=24.15.0) and `guarded plugin` warns if your Node is older or missing
 # name	version or commit	integrity (npm SHA-512) or commit	source	licence	needs	kind
 context-mode	2.2.4	sha512-/1qxpxGH412BjqXIQAFxq6tUs7d2r6l114t88ByezIlB6GhvCncnrdCrtpXO+WSz4ZNuoySUgzZV/genvAJS9g==	https://registry.npmjs.org/context-mode/-/context-mode-2.2.4.tgz	Elastic-2.0	node>=24.15.0	npm
 sandbox-mode	5bb76f4f92ce24cc96aa25635181d13ebe0c85f6	5bb76f4f92ce24cc96aa25635181d13ebe0c85f6	https://github.com/HendrikPetertje/opencode-sandbox-mode.git	MIT	bubblewrap (Linux) or macOS; git; a Nerd Font for the icons	git
