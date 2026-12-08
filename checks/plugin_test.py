@@ -37,14 +37,6 @@ for argv, why in (((), "no plugin name"), (("context-mode", "yes"), "a bare yes 
                   (("context-mode", "--ch"), "no abbreviations"), (("context-mode", "--bogus"), "unknown option"), (("check", "context-mode"), "the name comes first")):
     check(f"refused: {' '.join(argv) or '(nothing)'}  ({why})", parsed(*argv) is None)
 
-# the Node warning: only a hint, so it only has to be right about the plain cases
-for have, needs, warns in (("not found", "node>=24.15.0", True), ("v24.14.9", "node>=24.15.0", True), ("v22.1.0", "node>=24.15.0", True), ("v24.15.0", "node>=24.15.0", False),
-                           ("v24.23.0", "node>=24.15.0", False), ("v25.0.0", "node>=24.15.0", False), ("v9.0.0", "node>=24.15.0", True),     # numbers, not text: 9 < 24
-                           ("not found", "bubblewrap (Linux) or macOS; git", False), ("not found", "node>=24", False), ("v1.0.0", "", False), ("garbage", "node>=24.15.0", False)):    # nothing to say: say nothing
-    got = plugin.node_warning(needs, have)
-    check(f"node warning: have {have!r}, needs {needs!r} -> {'warns' if warns else 'silent'}", bool(got) == warns, got)
-check("the warning names the version and what you have", "24.15.0" in plugin.node_warning("node>=24.15.0", "v22.1.0") and "v22.1.0" in plugin.node_warning("node>=24.15.0", "v22.1.0"))
-
 # main(): it must not run without the folder the launcher provides, and it reads the table that ships next to it (never one given on the command line)
 def main_says(argv, dest):
     with mock.patch.dict(os.environ):
@@ -59,6 +51,20 @@ msg = main_says(["context-mode", "--check"], None)
 check("main refuses to run without GUARDED_PLUGIN_DEST", "guarded plugin" in msg, msg)
 msg = main_says(["no-such-plugin", "--check"], "/nonexistent")
 check("an unknown plugin name is named, with the shipped table", "'no-such-plugin' is not in" in msg and msg.endswith("config/plugins.tsv"), msg)
+
+# the Node warning is only a hint: check the plain cases (the call to `node --version` is stubbed, except for an empty PATH)
+def warning_with(needs, node_says):
+    run = mock.Mock(side_effect=OSError) if node_says is None else mock.Mock(return_value=mock.Mock(stdout=node_says + "\n"))
+    with mock.patch.object(plugin.subprocess, "run", run):
+        return plugin.node_warning(needs), run.called
+for says, warns in ((None, True), ("v22.1.0", True), ("v24.14.9", True), ("v9.0.0", True), ("garbage", True), ("v24.15.0", False), ("v25.0.0", False)):    # v9 < v24: numbers, not text
+    got, _ = warning_with("node>=24.15.0", says)
+    check(f"Node warning: node says {says!r} -> {'warns' if warns else 'silent'}", bool(got) == warns, got)
+got, probed = warning_with("bubblewrap (Linux) or macOS; git", "v1.0.0")
+check("a plugin that does not need Node is never checked and gets no warning", got is None and not probed, (got, probed))
+with mock.patch.dict(os.environ, {"PATH": ""}):
+    got = plugin.node_warning("node>=24.15.0")
+check("really no node on PATH: the warning says 'not found' (and nothing crashes)", got is not None and "not found" in got and "24.15.0" in got, got)
 
 # the launcher: a copy of it with a stand-in plugin.py shows exactly what it passes on
 root = pathlib.Path(tempfile.mkdtemp()).resolve()
