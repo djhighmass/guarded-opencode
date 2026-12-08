@@ -33,7 +33,7 @@ guarded update [--check] [--yes]      download the latest release, show what cha
 guarded models                        list model names and what each provider says it does with your data
 guarded check [options]               test the guards with a fake model (nothing leaves this machine)
 guarded plugin NAME [check] [--yes]   install (or only check) a pinned plugin: context-mode or sandbox-mode
-guarded resume [options]              pick an earlier session of this folder from a numbered list and continue it
+guarded resume [options]              pick an earlier session of this folder from a list and continue it
 guarded config [options]              print the settings that would be used
 guarded oc [options] -- <args>        run any opencode subcommand in the same guarded environment
 guarded where                         show the project folder and where settings and history are kept
@@ -149,6 +149,7 @@ check_project() {
 
 render() {
   resolve_model
+  local PLUGINS=(${PLUGINS[@]+"${PLUGINS[@]}"})      # a copy: calling render twice (resume does) must not add the plugins twice
   DENY=()
   if [[ $SANDBOX == 1 ]]; then
     sandbox_preflight
@@ -188,10 +189,10 @@ case "$cmd" in
     fi
     run_oc --standalone ${AUTOARG[@]+"${AUTOARG[@]}"} ${REST[@]+"${REST[@]}"} ;;
   resume)
-    check_project; resolve_model
+    check_project
     id="$(run_oc session list --format json -n 100 | python3 -I "$G/bin/resume.py")" || exit 1
     [[ -n "$id" ]] || exit 0                 # q = quit
-    echo "guarded: resuming session $id in $PROJECT. Hosted models receive everything the agent reads. Read each request before you approve it." >&2
+    echo "guarded: resuming session $id in $PROJECT" >&2
     run_oc --standalone --session "$id" ${REST[@]+"${REST[@]}"} ;;
   config) render; cat "$CFGFILE" ;;
   oc) run_oc ${REST[@]+"${REST[@]}"} ;;

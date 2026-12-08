@@ -5,7 +5,7 @@ Reads `opencode session list --format json` on stdin, shows a numbered list (new
 Enter = the newest, a number = that one, q = quit (prints nothing). It needs a terminal: it asks on /dev/tty, not on stdin.
 Only ids of the form ses_<letters and digits> are accepted, and titles are cleaned of control characters, so nothing in a session can reach the terminal or the command line.
 """
-import json, re, sys
+import json, re, sys, time
 
 MAX_TITLE = 70
 
@@ -27,7 +27,6 @@ def parse_sessions(text):
 
 
 def menu(sessions):
-    import time
     return "\n".join(f"  {i}) {s['title'] or '(no title)'}   {time.strftime('%Y-%m-%d %H:%M', time.localtime(s['updated'] / 1000)) if s['updated'] else ''}".rstrip()
                      for i, s in enumerate(sessions, 1))
 
