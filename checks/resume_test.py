@@ -28,8 +28,15 @@ OLD, MID, NEW = row("aaa", "old one", 1_000_000), row("bbb", "middle", 2_000_000
 # --- parse_sessions: newest first, only what is safe to show and to pass on
 got = resume.parse_sessions(json.dumps([OLD, NEW, MID]))
 check("sessions come newest first", [s["id"] for s in got] == ["ses_ccc", "ses_bbb", "ses_aaa"], got)
-check("empty list, garbage and the wrong JSON type all mean 'no sessions'",
-      all(resume.parse_sessions(t) == [] for t in ("[]", "", "not json", "{}", "null", '"x"')))
+check("an empty list is 'no sessions'", resume.parse_sessions("[]") == [])
+for text in ("", "not json", "{}", "null", '"x"'):      # not a list: OpenCode failed or changed its output, which is not the same as 'no sessions'
+    try:
+        resume.parse_sessions(text); ok = False
+    except ValueError:
+        ok = True
+    check(f"unreadable list is an error, not 'no sessions': {text!r}", ok)
+odd = [dict(row("n1", "nan", 1), updated=float("nan")), dict(row("n2", "huge", 1), updated=1e30), dict(row("n3", "bool", 1), updated=True)]
+check("a strange 'updated' value cannot crash the menu", len(resume.menu(resume.parse_sessions(json.dumps(odd)))) > 0)
 bad = [{"id": "x; rm -rf ~", "title": "t", "updated": 1}, {"id": "--fork", "title": "t", "updated": 1}, {"id": "ses_ok", "updated": 1}, "str", 5, {"title": "no id"}]
 got = resume.parse_sessions(json.dumps(bad + [NEW]))
 check("ids that are not ses_<letters/digits> are dropped, a missing title is allowed", [s["id"] for s in got] == ["ses_ccc", "ses_ok"], got)
@@ -89,8 +96,11 @@ def run_on_terminal(sessions, typed):
     home, env = setup(sessions)
     pid, fd = pty.fork()
     if pid == 0:
-        os.chdir(home / "proj")
-        os.execve(str(LAUNCHER), [str(LAUNCHER), "resume"], env)
+        try:
+            os.chdir(home / "proj")
+            os.execve(str(LAUNCHER), [str(LAUNCHER), "resume"], env)
+        finally:
+            os._exit(127)          # never let the child carry on running this test file
     out, sent, deadline = b"", False, time.time() + 20
     while time.time() < deadline:
         if select.select([fd], [], [], 0.2)[0]:
@@ -103,12 +113,24 @@ def run_on_terminal(sessions, typed):
             out += chunk
             if not sent and b"?" in out.split(b"\n")[-1] + out[-200:]:
                 os.write(fd, typed.encode() + b"\n"); sent = True
+    try:
+        os.kill(pid, 9)            # a prompt that never came must fail the test, not hang it
+    except ProcessLookupError:
+        pass
     _, status = os.waitpid(pid, 0)
     return home, os.waitstatus_to_exitcode(status), out.decode(errors="replace")
 
 
 home, r = run_no_terminal([NEW])
 check("no terminal: it says so, exits non-zero and starts nothing", r.returncode != 0 and "terminal" in r.stderr + r.stdout and calls(home) == [], (r.returncode, r.stderr[-200:], calls(home)))
+home, r = run_no_terminal("not json at all")
+check("unreadable list from OpenCode: says so, never claims 'no sessions'", r.returncode != 0 and "could not read" in r.stderr and "no earlier" not in r.stderr, r.stderr[-200:])
+home, env = setup([NEW])
+r = subprocess.run([str(LAUNCHER), "resume", "--model", "no-such-model"], cwd=home / "proj", env=env, capture_output=True, text=True, timeout=60, start_new_session=True, stdin=subprocess.DEVNULL)
+check("a launcher error (bad model) is the only message: no 'no earlier sessions' after it", r.returncode != 0 and "no earlier" not in r.stderr and "could not read" not in r.stderr and calls(home) == [], r.stderr[-300:])
+home, env = setup([NEW])
+r = subprocess.run([str(LAUNCHER), "resume", "--auto"], cwd=home / "proj", env=env, capture_output=True, text=True, timeout=60, start_new_session=True, stdin=subprocess.DEVNULL)
+check("--auto is refused for resume, not silently dropped", r.returncode != 0 and "--auto" in r.stderr and calls(home) == [], r.stderr[-200:])
 home, r = run_no_terminal([])
 check("no sessions: a plain message, exit non-zero, nothing started", r.returncode != 0 and "no earlier sessions" in (r.stderr + r.stdout).lower() and calls(home) == [], (r.returncode, r.stderr[-200:]))
 home, code, out = run_on_terminal([OLD, MID, NEW], "")

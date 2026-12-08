@@ -11,18 +11,17 @@ MAX_TITLE = 70
 
 
 def parse_sessions(text):
-    """The sessions in `text` that are safe to show, newest first: [{"id", "title", "updated"}]."""
-    try:
-        data = json.loads(text)
-    except ValueError:
-        return []
+    """The sessions in `text` that are safe to show, newest first: [{"id", "title", "updated"}]. ValueError if `text` is not a JSON list (OpenCode failed, or changed its output)."""
+    data = json.loads(text)
+    if not isinstance(data, list):
+        raise ValueError("not a list")
     out = []
-    for s in data if isinstance(data, list) else []:
+    for s in data:
         if not isinstance(s, dict) or not re.fullmatch(r"ses_[A-Za-z0-9]+", str(s.get("id", ""))):
             continue
         title = "".join(c if c.isprintable() else " " for c in str(s.get("title") or ""))
         updated = s.get("updated")
-        out.append({"id": s["id"], "title": " ".join(title.split())[:MAX_TITLE], "updated": updated if isinstance(updated, (int, float)) else 0})
+        out.append({"id": s["id"], "title": " ".join(title.split())[:MAX_TITLE], "updated": updated if type(updated) in (int, float) and 0 < updated < 1e14 else 0})
     return sorted(out, key=lambda s: s["updated"], reverse=True)
 
 
@@ -44,7 +43,10 @@ def choose(sessions, reply):
 
 
 def main():
-    sessions = parse_sessions(sys.stdin.read())
+    try:
+        sessions = parse_sessions(sys.stdin.read())
+    except ValueError:
+        sys.exit("guarded: could not read the session list from OpenCode.")
     if not sessions:
         sys.exit("guarded: no earlier sessions in this folder.")
     try:
@@ -55,9 +57,12 @@ def main():
         print(f"Sessions in this folder, newest first:\n{menu(sessions)}", file=tout)
         while True:
             print(f"Resume which one? [1-{len(sessions)}, Enter = 1, q = quit] ", end="", file=tout, flush=True)
-            reply = tin.readline()
-            if not reply:        # the terminal closed
-                sys.exit(1)
+            try:
+                reply = tin.readline()
+            except KeyboardInterrupt:
+                reply = ""
+            if not reply:        # Ctrl-D, Ctrl-C or the terminal closed
+                sys.exit("\nguarded: cancelled.")
             try:
                 chosen = choose(sessions, reply)
             except ValueError:

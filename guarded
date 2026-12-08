@@ -162,6 +162,12 @@ render() {
   cp "$G/config/AGENTS.md" "$STATE/config/opencode/AGENTS.md"
 }
 
+intro() {
+  resolve_model
+  echo "guarded: project folder: $PROJECT" >&2
+  echo "guarded: model: ${LOCAL:+ollama/$LOCAL}${LOCAL:-$MODEL_ARG}. Hosted models receive everything the agent reads. Read each request before you approve it." >&2
+}
+
 run_oc() {
   local oc; oc="$(find_opencode)"
   render
@@ -178,9 +184,7 @@ run_oc() {
 
 case "$cmd" in
   start)
-    check_project; resolve_model
-    echo "guarded: project folder: $PROJECT" >&2
-    echo "guarded: model: ${LOCAL:+ollama/$LOCAL}${LOCAL:-$MODEL_ARG}. Hosted models receive everything the agent reads. Read each request before you approve it." >&2
+    check_project; intro
     AUTOARG=(); if [[ $AUTO == 1 ]]; then
       AUTOARG=(--auto)
       echo "guarded: AUTO-APPROVE is ON: every request that is not explicitly denied will run without asking." >&2
@@ -189,10 +193,12 @@ case "$cmd" in
     fi
     run_oc --standalone ${AUTOARG[@]+"${AUTOARG[@]}"} ${REST[@]+"${REST[@]}"} ;;
   resume)
-    check_project
-    id="$(run_oc session list --format json -n 100 | python3 -I "$G/bin/resume.py")" || exit 1
+    [[ $AUTO == 0 ]] || die "resume does not take --auto (turn it on inside OpenCode with ctrl+p)"
+    check_project; intro
+    list="$(run_oc session list --format json -n 100)" || exit 1       # a launcher error stops here, with its own message
+    id="$(python3 -I "$G/bin/resume.py" <<<"$list")" || exit 1
     [[ -n "$id" ]] || exit 0                 # q = quit
-    echo "guarded: resuming session $id in $PROJECT" >&2
+    echo "guarded: resuming session $id" >&2
     run_oc --standalone --session "$id" ${REST[@]+"${REST[@]}"} ;;
   config) render; cat "$CFGFILE" ;;
   oc) run_oc ${REST[@]+"${REST[@]}"} ;;
