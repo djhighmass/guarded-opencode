@@ -33,7 +33,7 @@ guarded update [--check] [--yes]      download the latest release, show what cha
 guarded models                        list model names and what each provider says it does with your data
 guarded check [options]               test the guards with a fake model (nothing leaves this machine)
 guarded plugin NAME [check] [--yes]   install (or only check) a pinned plugin: context-mode or sandbox-mode
-guarded resume [options]              pick an earlier session of this project from a list and continue it
+guarded resume [options]              pick an earlier session of this folder from a list and continue it
 guarded config [options]              print the settings that would be used
 guarded oc [options] -- <args>        run any opencode subcommand in the same guarded environment
 guarded where                         show the project folder and where settings and history are kept
@@ -158,7 +158,7 @@ render() {
   local cm="$STATE/plugins/context-mode/package"
   if [[ $NOPLUG == 0 && -d "$cm" ]]; then PLUGINS+=(--plugin "$cm"); fi
   python3 "$G/bin/render.py" --base "$G/config/base.jsonc" --out "$CFGFILE" --inline-out "$INLINE" --model "$MODEL" \
-    ${PROV[@]+"${PROV[@]}"} ${WEB[@]+"${WEB[@]}"} ${PLUGINS[@]+"${PLUGINS[@]}"} --allow-file "$G/config/allow.txt" ${DENY[@]+"${DENY[@]}"} --local-ctx "$CTX" >&2
+    ${PROV[@]+"${PROV[@]}"} ${WEB[@]+"${WEB[@]}"} ${PLUGINS[@]+"${PLUGINS[@]}"} --allow-file "$G/config/allow.txt" ${DENY[@]+"${DENY[@]}"} --local-ctx "$CTX" >&2 || exit 1      # resume calls this inside $( ), where set -e does not stop it
   cp "$G/config/AGENTS.md" "$STATE/config/opencode/AGENTS.md"
 }
 
@@ -192,7 +192,7 @@ case "$cmd" in
     [[ $AUTO == 0 ]] || die "resume does not take --auto (turn it on inside OpenCode with ctrl+p)"
     check_project
     list="$(run_oc session list --format json -n 100)" || exit 1       # a launcher error stops here, with its own message
-    id="$(python3 -I "$G/bin/resume.py" <<<"$list")" || exit 1
+    id="$(python3 -I "$G/bin/resume.py" "$PROJECT" <<<"$list")" || exit 1
     [[ -n "$id" ]] || exit 0                 # q = quit
     echo "guarded: resuming session $id in $PROJECT. The session keeps the model it used (change it inside OpenCode with /models); --model only sets the default. Hosted models receive everything the agent reads. Read each request before you approve it." >&2
     run_oc --standalone --session "$id" ${REST[@]+"${REST[@]}"} ;;

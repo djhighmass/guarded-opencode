@@ -43,7 +43,6 @@ check("ids that are not ses_<letters/digits> are dropped, a missing title is all
 nasty = row("zzz", "\x1b[2Jhello\x07\nworld\t" + "x" * 300, 5)
 t = resume.parse_sessions(json.dumps([nasty]))[0]["title"]
 check("titles lose escape and control characters, are one line and are cut short", all(c.isprintable() for c in t) and "\x1b" not in t and len(t) <= 80 and t.startswith("[2Jhello"), repr(t))
-check("a missing or odd folder does not crash it", all(resume.menu(resume.parse_sessions(json.dumps([dict(row("d", "t", 1), directory=d)]))) for d in (None, 5, "")))
 check("a title that is not text does not crash it", resume.parse_sessions(json.dumps([{"id": "ses_q", "title": 5, "updated": "soon"}]))[0]["id"] == "ses_q")
 
 # --- choose: Enter = newest, number = that one, q = quit, anything else is refused
@@ -58,9 +57,25 @@ for reply in ("0", "4", "abc", "1;ls", "--fork"):
         ok = True
     check(f"refused: {reply!r}", ok)
 
-# --- the menu shows a number, the title and the folder (OpenCode lists a whole project, so sessions of sibling folders can appear)
+# --- here: only sessions of this very folder (the project-settings check covers this folder and its parents, not other folders)
+base = pathlib.Path(tempfile.mkdtemp()).resolve(); HOMES.append(base)
+for d in ("proj", "proj/sub", "other"):
+    (base / d).mkdir()
+(base / "link").symlink_to(base / "proj")
+where = {"same": str(base / "proj"), "link": str(base / "link"), "sub": str(base / "proj" / "sub"), "parent": str(base), "other": str(base / "other"),
+         "empty": "", "none": None, "number": 5, "relative": ".", "nul": "/a\0b"}
+every = resume.parse_sessions(json.dumps([dict(row(k, k, 1), directory=d) for k, d in where.items()]))
+old_cwd = os.getcwd(); os.chdir(base / "proj")          # "" and "." would match this folder if they were resolved blindly
+try:
+    kept = sorted(s["id"] for s in resume.here(every, str(base / "proj")))
+    via_link = sorted(s["id"] for s in resume.here(every, str(base / "link")))
+finally:
+    os.chdir(old_cwd)
+check("only sessions of this folder are kept (not subfolders, parents, siblings, or odd values)", kept == ["ses_link", "ses_same"], kept)
+check("the same folder reached through a symlink still matches", via_link == ["ses_link", "ses_same"], via_link)
+
+# --- the menu shows a number and the title
 m = resume.menu(S)
-check("the menu shows each session's folder, cleaned like the title", "/x" in m and "\x1b" not in resume.menu(resume.parse_sessions(json.dumps([dict(row("e", "t", 1), directory="/a\x1b[2Jb")]))))
 check("the menu has one numbered line per session, newest first", m.splitlines()[0].lstrip().startswith("1") and "newest" in m.splitlines()[0] and len(m.splitlines()) == 3, m)
 
 
@@ -69,12 +84,14 @@ def setup(sessions):
     home = pathlib.Path(tempfile.mkdtemp()).resolve()
     HOMES.append(home)
     (home / "proj").mkdir()
-    (home / "list.json").write_text(sessions if isinstance(sessions, str) else json.dumps(sessions))
+    if not isinstance(sessions, str):          # a row's "/x" means "the folder resume is run in"
+        sessions = json.dumps([dict(r, directory=str(home / "proj")) if r.get("directory") == "/x" else r for r in sessions])
+    (home / "list.json").write_text(sessions)
     fake = home / "fake-opencode"        # `--version`, `session list` print what we set up; any other call is recorded
     fake.write_text('#!/bin/sh\n'
                     'case "$1 $2" in\n'
                     '  "--version "*) echo "opencode v2.4.2" ;;\n'
-                    f'  "session list") cat "{home}/list.json" ;;\n'
+                    f'  "session list") touch "{home}/listed"; cat "{home}/list.json" ;;\n'
                     f'  *) echo "$@" >> "{home}/calls" ;;\n'
                     'esac\n')
     fake.chmod(0o755)
@@ -87,9 +104,9 @@ def calls(home):
     return f.read_text().splitlines() if f.exists() else []
 
 
-def run_no_terminal(sessions):
+def run_no_terminal(sessions, *options):
     home, env = setup(sessions)
-    r = subprocess.run([str(LAUNCHER), "resume"], cwd=home / "proj", env=env, capture_output=True, text=True, timeout=60, start_new_session=True, stdin=subprocess.DEVNULL)
+    r = subprocess.run([str(LAUNCHER), "resume", *options], cwd=home / "proj", env=env, capture_output=True, text=True, timeout=60, start_new_session=True, stdin=subprocess.DEVNULL)
     return home, r
 
 
@@ -135,6 +152,13 @@ r = subprocess.run([str(LAUNCHER), "resume", "--auto"], cwd=home / "proj", env=e
 check("--auto is refused for resume, not silently dropped", r.returncode != 0 and "--auto" in r.stderr and calls(home) == [], r.stderr[-200:])
 home, r = run_no_terminal([])
 check("no sessions: a plain message, exit non-zero, nothing started", r.returncode != 0 and "no earlier sessions" in (r.stderr + r.stdout).lower() and calls(home) == [], (r.returncode, r.stderr[-200:]))
+home, r = run_no_terminal([NEW], "--ctx", "abc")
+check("a setting render.py refuses stops resume before OpenCode is run", r.returncode != 0 and "--local-ctx" in r.stderr and "no earlier" not in r.stderr and "could not read" not in r.stderr and "terminal to ask" not in r.stderr and not (home / "listed").exists(), r.stderr[-300:])
+elsewhere = dict(row("far", "from another folder", 9_000_000), directory="/somewhere/else")
+home, r = run_no_terminal([elsewhere])
+check("sessions only in other folders: says so, starts nothing", r.returncode != 0 and "no earlier sessions in this folder" in r.stderr and "1 in other folders" in r.stderr and calls(home) == [], r.stderr[-200:])
+home, code, out = run_on_terminal([OLD, elsewhere], "")
+check("a newer session of another folder is neither shown nor picked", code == 0 and "from another folder" not in out and any("--session ses_aaa" in c for c in calls(home)), (code, calls(home), out[-300:]))
 home, code, out = run_on_terminal([OLD, MID, NEW], "")
 check("resume does not claim a model: the resumed session keeps its own", "model:" not in out and "keeps the model" in out, out[-400:])
 check("Enter resumes the newest session in OpenCode", code == 0 and any("--session ses_ccc" in c for c in calls(home)), (code, calls(home), out[-300:]))
