@@ -33,7 +33,7 @@ guarded update [--check] [--yes]      download the latest release, show what cha
 guarded models                        list model names and what each provider says it does with your data
 guarded check [options]               test the guards with a fake model (nothing leaves this machine)
 guarded plugin NAME [check] [--yes]   install (or only check) a pinned plugin: context-mode or sandbox-mode
-guarded resume [options]              pick an earlier session of this folder from a list and continue it
+guarded resume [options]              open OpenCode's list of this folder's earlier sessions, to continue one
 guarded config [options]              print the settings that would be used
 guarded oc [options] -- <args>        run any opencode subcommand in the same guarded environment
 guarded where                         show the project folder and where settings and history are kept
@@ -149,7 +149,6 @@ check_project() {
 
 render() {
   resolve_model
-  local PLUGINS=(${PLUGINS[@]+"${PLUGINS[@]}"})      # a copy: calling render twice (resume does) must not add the plugins twice
   DENY=()
   if [[ $SANDBOX == 1 ]]; then
     sandbox_preflight
@@ -158,7 +157,7 @@ render() {
   local cm="$STATE/plugins/context-mode/package"
   if [[ $NOPLUG == 0 && -d "$cm" ]]; then PLUGINS+=(--plugin "$cm"); fi
   python3 "$G/bin/render.py" --base "$G/config/base.jsonc" --out "$CFGFILE" --inline-out "$INLINE" --model "$MODEL" \
-    ${PROV[@]+"${PROV[@]}"} ${WEB[@]+"${WEB[@]}"} ${PLUGINS[@]+"${PLUGINS[@]}"} --allow-file "$G/config/allow.txt" ${DENY[@]+"${DENY[@]}"} --local-ctx "$CTX" >&2 || exit 1      # resume calls this inside $( ), where set -e does not stop it
+    ${PROV[@]+"${PROV[@]}"} ${WEB[@]+"${WEB[@]}"} ${PLUGINS[@]+"${PLUGINS[@]}"} --allow-file "$G/config/allow.txt" ${DENY[@]+"${DENY[@]}"} --local-ctx "$CTX" >&2
   cp "$G/config/AGENTS.md" "$STATE/config/opencode/AGENTS.md"
 }
 
@@ -177,25 +176,23 @@ run_oc() {
 }
 
 case "$cmd" in
-  start)
+  start|resume)
     check_project; resolve_model
     echo "guarded: project folder: $PROJECT" >&2
-    echo "guarded: model: ${LOCAL:+ollama/$LOCAL}${LOCAL:-$MODEL_ARG}. Hosted models receive everything the agent reads. Read each request before you approve it." >&2
+    EXTRA=()
+    if [[ $cmd == resume ]]; then
+      EXTRA=(--prompt /sessions)      # seen on OpenCode 2.4.5: the text is typed into the input box and one Enter opens the session list; not a documented promise
+      echo "guarded: press Enter to open the list of this folder's earlier sessions. Ctrl+a also lists other projects' sessions, whose own settings guarded does not check. A session keeps the model it used, which may be a hosted one: hosted models receive everything the agent reads (--model only sets the default). Read each request before you approve it." >&2
+    else
+      echo "guarded: model: ${LOCAL:+ollama/$LOCAL}${LOCAL:-$MODEL_ARG}. Hosted models receive everything the agent reads. Read each request before you approve it." >&2
+    fi
     AUTOARG=(); if [[ $AUTO == 1 ]]; then
       AUTOARG=(--auto)
       echo "guarded: AUTO-APPROVE is ON: every request that is not explicitly denied will run without asking." >&2
       echo "guarded:   Still enforced: deny rules, project-folder limits${SANDBOX:+$([[ $SANDBOX == 1 ]] && echo ', and the OS sandbox')}. Turn it off in the OpenCode command palette (ctrl+p)." >&2
       [[ $SANDBOX == 1 ]] || echo "guarded:   No --sandbox: shell commands run as you, with full access to your files and network." >&2
     fi
-    run_oc --standalone ${AUTOARG[@]+"${AUTOARG[@]}"} ${REST[@]+"${REST[@]}"} ;;
-  resume)
-    [[ $AUTO == 0 ]] || die "resume does not take --auto (turn it on inside OpenCode with ctrl+p)"
-    check_project
-    list="$(run_oc session list --format json -n 100)" || exit 1       # a launcher error stops here, with its own message
-    id="$(python3 -I "$G/bin/resume.py" "$PROJECT" <<<"$list")" || exit 1
-    [[ -n "$id" ]] || exit 0                 # q = quit
-    echo "guarded: resuming session $id in $PROJECT. The session keeps the model it used (change it inside OpenCode with /models); --model only sets the default. Hosted models receive everything the agent reads. Read each request before you approve it." >&2
-    run_oc --standalone --session "$id" ${REST[@]+"${REST[@]}"} ;;
+    run_oc --standalone ${AUTOARG[@]+"${AUTOARG[@]}"} ${EXTRA[@]+"${EXTRA[@]}"} ${REST[@]+"${REST[@]}"} ;;
   config) render; cat "$CFGFILE" ;;
   oc) run_oc ${REST[@]+"${REST[@]}"} ;;
   check)
