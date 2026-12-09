@@ -182,7 +182,7 @@ case "$cmd" in
     EXTRA=()
     if [[ $cmd == resume ]]; then
       EXTRA=(--prompt /sessions)      # seen on OpenCode 2.4.5: the text is typed into the input box and one Enter opens the session list; not a documented promise
-      echo "guarded: press Enter to open the list of this folder's earlier sessions. Ctrl+a also lists other projects' sessions, whose own settings guarded does not check. A session keeps the model it used, which may be a hosted one: hosted models receive everything the agent reads (--model only sets the default). Read each request before you approve it." >&2
+      echo "guarded: press Enter to open the list of earlier sessions. It shows this folder's sessions, unless OpenCode remembers ctrl+a from an earlier run (the hint at the bottom then reads 'current directory'): sessions of other projects are listed too, and guarded does not check those folders' own settings. A session keeps the model it used, which may be a hosted one: hosted models receive everything the agent reads (--model only sets the default). Read each request before you approve it." >&2
     else
       echo "guarded: model: ${LOCAL:+ollama/$LOCAL}${LOCAL:-$MODEL_ARG}. Hosted models receive everything the agent reads. Read each request before you approve it." >&2
     fi

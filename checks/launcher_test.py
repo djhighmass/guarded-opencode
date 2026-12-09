@@ -95,7 +95,7 @@ if os.geteuid() != 0:
 # --- `guarded resume`: starts OpenCode the usual way with /sessions typed in, so one Enter opens OpenCode's own session list
 code, out = start(lambda h, p: None, args=("resume",))
 check("resume starts OpenCode with /sessions typed in and nothing else", code == 0 and "[args: --standalone --prompt /sessions]" in out, out[-300:])
-check("resume says what to press, warns about ctrl+a and about a saved hosted model", all(w in out for w in ("press Enter", "Ctrl+a", "hosted models receive everything", "keeps the model it used")), out[-500:])
+check("resume says what to press, warns that OpenCode remembers ctrl+a, and about a saved hosted model", all(w in out for w in ("press Enter", "remembers", "current directory", "hosted models receive everything", "keeps the model it used")), out[-500:])
 code, out = start(lambda h, p: None, args=("resume", "--auto"))
 check("resume --auto passes --auto on, like start", code == 0 and "[args: --standalone --auto --prompt /sessions]" in out, out[-300:])
 code, out = start(lambda h, p: (p / ".opencode").mkdir(), args=("resume",))
