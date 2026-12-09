@@ -100,6 +100,8 @@ code, out = start(lambda h, p: None, args=("resume", "--auto"))
 check("resume --auto passes --auto on, like start", code == 0 and "[args: --standalone --auto --prompt /sessions]" in out, out[-300:])
 code, out = start(lambda h, p: (p / ".opencode").mkdir(), args=("resume",))
 check("resume in a folder with its own settings is refused like start", code != 0 and refused(out), out[-300:])
+help_line = next(l for l in subprocess.run([str(LAUNCHER), "help"], capture_output=True, text=True, timeout=60).stdout.splitlines() if l.startswith("guarded resume"))
+check("the help line for resume does not promise this folder only (OpenCode remembers ctrl+a)", "unless" in help_line, help_line)
 
 print("\nPASS: all launcher tests passed." if not failed else "\nFAIL: " + ", ".join(failed))
 sys.exit(1 if failed else 0)

@@ -33,7 +33,7 @@ guarded update [--check] [--yes]      download the latest release, show what cha
 guarded models                        list model names and what each provider says it does with your data
 guarded check [options]               test the guards with a fake model (nothing leaves this machine)
 guarded plugin NAME [check] [--yes]   install (or only check) a pinned plugin: context-mode or sandbox-mode
-guarded resume [options]              open OpenCode's list of this folder's earlier sessions, to continue one
+guarded resume [options]              open OpenCode's session list (this folder's, unless ctrl+a widened it) to continue one
 guarded config [options]              print the settings that would be used
 guarded oc [options] -- <args>        run any opencode subcommand in the same guarded environment
 guarded where                         show the project folder and where settings and history are kept
