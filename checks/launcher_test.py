@@ -16,7 +16,7 @@ def check(name, ok, detail=""):
 def tmp():
     """A fresh folder for a fake home. Not under a system folder (on macOS $TMPDIR is under /private/var), and /tmp may not exist (Termux)."""
     for base in ("/tmp", os.environ.get("TMPDIR"), os.path.expanduser("~")):
-        if base and os.path.isdir(base) and os.access(base, os.W_OK) and not os.path.realpath(base).startswith(("/private/", "/var/")):
+        if base and os.path.isdir(base) and os.access(base, os.W_OK) and not os.path.realpath(base).startswith(("/private/etc", "/private/var", "/var/")):
             return pathlib.Path(tempfile.mkdtemp(dir=base)).resolve()
     raise SystemExit("no writable folder outside the system folders for the test homes")
 
