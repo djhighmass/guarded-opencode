@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for the launcher's refusal to start in a folder with its own OpenCode settings. Needs no network and no OpenCode (a stand-in program is used).
+"""Tests for the launcher: the refusal to start in a folder with its own OpenCode settings, and `resume`. Needs no network and no OpenCode (a stand-in program is used).
 Run:  python3 -I checks/launcher_test.py"""
 import os, pathlib, subprocess, sys, tempfile
 
@@ -13,8 +13,8 @@ def check(name, ok, detail=""):
         failed.append(name)
 
 
-def start(setup, nested=False):
-    """Make a fake home with a project folder (home/proj, or home/work/proj when nested), let `setup(home, project)` add things, run `guarded` there.
+def start(setup, nested=False, args=()):
+    """Make a fake home with a project folder (home/proj, or home/work/proj when nested), let `setup(home, project)` add things, run `guarded ARGS` there.
     Returns (exit code, output)."""
     home = pathlib.Path(tempfile.mkdtemp()).resolve()
     project = home / "work" / "proj" if nested else home / "proj"
@@ -22,14 +22,14 @@ def start(setup, nested=False):
     setup(home, project)
     marker = home / "program-ran"
     program = home / "fake-opencode"        # stands in for OpenCode: records that the launcher really started it
-    program.write_text(f'#!/bin/sh\ntouch "{marker}"\n')
+    program.write_text(f'#!/bin/sh\ncase "$1" in --version) echo "opencode v2.4.5" ;; *) echo "$@" > "{marker}" ;; esac\n')
     program.chmod(0o755)
     env = {"PATH": os.environ["PATH"], "HOME": str(home), "OPENCODE_BIN": str(program), "GUARDED_STATE": str(home / "state")}
-    r = subprocess.run([str(LAUNCHER)], cwd=project, env=env, capture_output=True, text=True, timeout=60)
+    r = subprocess.run([str(LAUNCHER), *args], cwd=project, env=env, capture_output=True, text=True, timeout=60)
     ran = marker.exists()
     if r.returncode == 0 and not ran and "has its own OpenCode settings" not in r.stdout + r.stderr:
         return 99, "the program never ran: " + r.stdout + r.stderr
-    return r.returncode, r.stdout + r.stderr + ("\n[program ran]" if ran else "\n[program did not run]")
+    return r.returncode, r.stdout + r.stderr + (f"\n[program ran]\n[args: {marker.read_text().strip()}]" if ran else "\n[program did not run]")
 
 
 def refused(out):
@@ -90,6 +90,18 @@ if os.geteuid() != 0:
         (h / ".opencode").chmod(0)
     code, out = start(unreadable)
     check("refused (fails closed): an unreadable ~/.opencode", code != 0 and refused(out), out)
+
+
+# --- `guarded resume`: starts OpenCode the usual way with /sessions typed in, so one Enter opens OpenCode's own session list
+code, out = start(lambda h, p: None, args=("resume",))
+check("resume starts OpenCode with /sessions typed in and nothing else", code == 0 and "[args: --standalone --prompt /sessions]" in out, out[-300:])
+check("resume says what to press, warns that OpenCode remembers ctrl+a, and about a saved hosted model", all(w in out for w in ("press Enter", "remembers", "current directory", "hosted models receive everything", "keeps the model it used")), out[-500:])
+code, out = start(lambda h, p: None, args=("resume", "--auto"))
+check("resume --auto passes --auto on, like start", code == 0 and "[args: --standalone --auto --prompt /sessions]" in out, out[-300:])
+code, out = start(lambda h, p: (p / ".opencode").mkdir(), args=("resume",))
+check("resume in a folder with its own settings is refused like start", code != 0 and refused(out), out[-300:])
+help_line = next(l for l in subprocess.run([str(LAUNCHER), "help"], capture_output=True, text=True, timeout=60).stdout.splitlines() if l.startswith("guarded resume"))
+check("the help line for resume does not promise this folder only (OpenCode remembers ctrl+a)", "unless" in help_line, help_line)
 
 print("\nPASS: all launcher tests passed." if not failed else "\nFAIL: " + ", ".join(failed))
 sys.exit(1 if failed else 0)
