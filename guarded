@@ -3,8 +3,8 @@
 set -euo pipefail
 SELF="$(python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "${BASH_SOURCE[0]}")"
 G="$(dirname "$SELF")"
-PROJECT="$PWD"            # the folder you ran it from is the project
-REAL_HOME="$HOME"
+PROJECT="$(pwd -P)" || { echo "guarded: cannot read the current folder (was it deleted?)" >&2; exit 1; }   # the folder you ran it from, links resolved (OpenCode runs in the real one)
+REAL_HOME="$HOME"; HOME_P="$HOME"; [[ $HOME == /* ]] && { HOME_P="$(cd -- "$HOME" 2>/dev/null && pwd -P)" || HOME_P="$HOME"; }   # HOME_P: HOME with links resolved, to compare with PROJECT
 STATE="${GUARDED_STATE:-${XDG_DATA_HOME:-$HOME/.local/share}/guarded-opencode}"
 CFGFILE="$STATE/config/opencode/opencode.jsonc"
 INLINE="$STATE/config/inline.json"
@@ -122,10 +122,11 @@ only_installer_bin() {   # succeeds only if $1 is a readable, real (not linked) 
 check_project() {
   if [[ $ANYDIR == 0 ]]; then
     case "$PROJECT" in
-      /|/bin|/bin/*|/boot|/boot/*|/dev|/dev/*|/etc|/etc/*|/lib|/lib/*|/proc|/proc/*|/root|/root/*|/sbin|/sbin/*|/sys|/sys/*|/usr|/usr/*|/var|/var/*)
+      /var/home/*|/usr/home/*) ;;   # where /home points on Fedora Atomic and BSD; the home-folder test below still applies
+      /|/bin|/bin/*|/boot|/boot/*|/dev|/dev/*|/etc|/etc/*|/lib|/lib/*|/proc|/proc/*|/root|/root/*|/sbin|/sbin/*|/sys|/sys/*|/usr|/usr/*|/var|/var/*|/private/etc|/private/etc/*|/private/var|/private/var/*)
         die "refusing to start in a system folder ($PROJECT). cd into a project folder first." ;;
     esac
-    [[ "$PROJECT" == "$REAL_HOME" ]] && die "refusing to start in your home folder: everything in it would become the project. cd into a project folder first (or use --allow-any-folder)."
+    [[ "$PROJECT" == "$HOME_P" ]] && die "refusing to start in your home folder: everything in it would become the project. cd into a project folder first (or use --allow-any-folder)."
   fi
   if [[ $TRUSTCFG == 0 ]]; then
     local found=() p="$PROJECT" f
@@ -133,7 +134,7 @@ check_project() {
       for f in opencode.json opencode.jsonc .opencode; do
         [[ -e "$p/$f" ]] || continue
         # OpenCode's own installer puts the program in ~/.opencode/bin. Only in YOUR home folder, and only a real folder holding nothing but a real bin folder, is not settings.
-        if [[ "$f" == .opencode && "$p" == "$REAL_HOME" ]] && only_installer_bin "$p/$f"; then continue; fi
+        if [[ "$f" == .opencode && "$p" == "$HOME_P" ]] && only_installer_bin "$p/$f"; then continue; fi
         found+=("$p/$f")
       done
       [[ "$p" == / ]] && break
@@ -238,7 +239,7 @@ PYEOF
     awk -F'\t' '$0 !~ /^#/ {printf "%-20s %-42s %-6s %s\n", $1, $2, $4, $3}' "$G/config/models.tsv"
     echo; echo "Free models change without notice. Check what exists now with: guarded oc -- models" ;;
   install)
-    dest="$REAL_HOME/.local/bin"; target="$dest/guarded"
+    dest="$HOME/.local/bin"; target="$dest/guarded"
     if [[ -e "$target" || -L "$target" ]]; then
       [[ "$(python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "$target")" == "$SELF" ]] || die "$target already exists and is not this tool; not touching it."
     fi
@@ -248,7 +249,7 @@ PYEOF
       *) echo "$dest is not on your PATH. Add this line to your shell startup file (~/.bashrc or ~/.zshrc), then open a new terminal:"; echo "  export PATH=\"\$HOME/.local/bin:\$PATH\"" ;;
     esac ;;
   uninstall)
-    target="$REAL_HOME/.local/bin/guarded"
+    target="$HOME/.local/bin/guarded"
     if [[ -L "$target" && "$(python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "$target")" == "$SELF" ]]; then rm -f "$target"; echo "Removed $target."
     else echo "No link to this tool at $target; nothing to remove."; fi ;;
   where)

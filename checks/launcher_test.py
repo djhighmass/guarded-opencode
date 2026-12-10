@@ -13,10 +13,18 @@ def check(name, ok, detail=""):
         failed.append(name)
 
 
-def start(setup, nested=False, args=()):
+def tmp():
+    """A fresh folder for a fake home. Not under a system folder (on macOS $TMPDIR is under /private/var), and /tmp may not exist (Termux)."""
+    for base in ("/tmp", os.environ.get("TMPDIR"), os.path.expanduser("~")):
+        if base and os.path.isdir(base) and os.access(base, os.W_OK) and not os.path.realpath(base).startswith(("/private/", "/var/")):
+            return pathlib.Path(tempfile.mkdtemp(dir=base)).resolve()
+    raise SystemExit("no writable folder outside the system folders for the test homes")
+
+
+def start(setup, nested=False, args=(), via_link=False):
     """Make a fake home with a project folder (home/proj, or home/work/proj when nested), let `setup(home, project)` add things, run `guarded ARGS` there.
     Returns (exit code, output)."""
-    home = pathlib.Path(tempfile.mkdtemp()).resolve()
+    home = tmp()
     project = home / "work" / "proj" if nested else home / "proj"
     project.mkdir(parents=True)
     setup(home, project)
@@ -25,7 +33,12 @@ def start(setup, nested=False, args=()):
     program.write_text(f'#!/bin/sh\ncase "$1" in --version) echo "opencode v2.4.5" ;; *) echo "$@" > "{marker}" ;; esac\n')
     program.chmod(0o755)
     env = {"PATH": os.environ["PATH"], "HOME": str(home), "OPENCODE_BIN": str(program), "GUARDED_STATE": str(home / "state")}
-    r = subprocess.run([str(LAUNCHER), *args], cwd=project, env=env, capture_output=True, text=True, timeout=60)
+    cwd = project
+    if via_link:                            # a shell that `cd`s through a link keeps the link as PWD
+        cwd = home / "link"
+        cwd.symlink_to(project)
+        env["PWD"] = str(cwd)
+    r = subprocess.run([str(LAUNCHER), *args], cwd=cwd, env=env, capture_output=True, text=True, timeout=60)
     ran = marker.exists()
     if r.returncode == 0 and not ran and "has its own OpenCode settings" not in r.stdout + r.stderr:
         return 99, "the program never ran: " + r.stdout + r.stderr
@@ -58,6 +71,21 @@ def linked(h, p):
     (h / ".opencode").symlink_to(elsewhere)
 code, out = start(linked)
 check("refused: .opencode that is a link", code != 0 and refused(out), out)
+code, out = start(lambda h, p: (p.parent / "opencode.json").write_text("{}"), nested=True, via_link=True)
+check("refused: settings in a parent of the real folder, when started through a link", code != 0 and refused(out), out)
+def run_in(cwd, home, args=()):
+    env = {"PATH": os.environ["PATH"], "HOME": str(home), "GUARDED_STATE": str(cwd / "state")}
+    r = subprocess.run([str(LAUNCHER), *args], cwd=cwd, env=env, capture_output=True, text=True, timeout=60)
+    return r.returncode, r.stdout + r.stderr
+def from_home_through_link():
+    base = tmp()
+    (base / "real").mkdir()
+    (base / "link").symlink_to(base / "real")      # $HOME is a link to the real home folder
+    return run_in(base / "real", base / "link")      # in the real home folder, with HOME set to the link
+code, out = from_home_through_link()
+check("refused: your home folder, even when $HOME is a link", code != 0 and "refusing to start in your home folder" in out, out)
+code, out = run_in(tmp(), "/nonexistent-home", ("help",))
+check("help still works when $HOME does not exist", code == 0 and "guarded resume" in out, out)
 code, out = start(lambda h, p: (p / "opencode.json").write_text("{}"))
 check("refused: opencode.json in the project", code != 0 and refused(out), out)
 code, out = start(lambda h, p: (p / ".opencode").mkdir() or (p / ".opencode" / "agent").mkdir())
