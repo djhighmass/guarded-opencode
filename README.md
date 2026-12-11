@@ -43,7 +43,7 @@ and includes what testing found: tools that never ask, a project file that switc
 | You need | Why | Check |
 |---|---|---|
 | Linux or macOS (Windows: use WSL, untested) | the launcher is a bash script | `bash --version` |
-| **OpenCode 2** (tested 2.4.2) | the agent. These rules are written for version 2 and may not work on 1.x | `opencode --version` |
+| **OpenCode 2** (tested 2.4.5 and 2.5.0) | the agent. These rules are written for version 2 and may not work on 1.x | `opencode --version` |
 | `python3` | renders the config and runs the self-test | `python3 --version` |
 | Optional: Node 24.15 or newer | only for the context-mode plugin | `node --version` |
 | Optional: bubblewrap (Linux), `git`, a Nerd Font | only for `--sandbox` (macOS has its own sandbox) | `bwrap --version`, `git --version` |
@@ -172,7 +172,7 @@ Nothing is written into your project folders by this tool.
 - **A hosted model sees everything the agent reads**, including other people's names and messages if it can see them.
 - **Models sometimes ask for more than the task needs, and sometimes misreport what they did.** The guards check actions, not claims.
 - New OpenCode versions can add tools that do not ask. Re-run `guarded check` after every update.
-- Tested only on Ubuntu 24.04 with OpenCode 2.4.2. The rules, the audit and the sandbox were tested; we have not yet sent a real model prompt through this exact launcher.
+- Tested only on Ubuntu 24.04, with OpenCode 2.4.5 and 2.5.0 (the measurements above were made on 2.4.2). The rules, the audit and the sandbox were tested; we have not yet sent a real model prompt through this exact launcher.
 
 ## Update and uninstall
 - **Update OpenCode** the way its documentation says, then run `guarded check` again.

@@ -18,7 +18,7 @@ find_opencode() {
   if [[ "$num" =~ ^1\. ]]; then
     die "found OpenCode $num at $oc, but these rules need OpenCode 2. The usual installer (opencode.ai/install) installs version 1. Run: opencode upgrade --major   or   curl -fsSL https://opencode.ai/v2/install | bash   then open a new terminal."
   elif [[ ! "$num" =~ ^2\. ]]; then
-    echo "guarded: warning: OpenCode reports version '${v:-unknown}'. These rules are written for OpenCode 2 (tested: 2.4.2) and may not work on other versions." >&2
+    echo "guarded: warning: OpenCode reports version '${v:-unknown}'. These rules are written for OpenCode 2 (tested: 2.4.5 and 2.5.0) and may not work on other versions." >&2
   fi
   echo "$oc"
 }
@@ -204,7 +204,7 @@ case "$cmd" in
     python3 "$G/bin/render.py" --base "$G/config/base.jsonc" --out "$tmpcfg" --model "$MODEL" ${PROV[@]+"${PROV[@]}"} ${WEB[@]+"${WEB[@]}"} ${PLUGINS[@]+"${PLUGINS[@]}"} --allow-file "$G/config/allow.txt" ${DENY[@]+"${DENY[@]}"} --local-ctx "$CTX" >/dev/null
     echo "1. Does any tool run without asking?"
     AUDIT_INLINE=1 OPENCODE_BIN="$oc" python3 -I "$G/checks/tool_audit.py" "$tmpcfg" call "$G/checks/tool_audit_calls.json" | tee "$tmpcfg.out"
-    ok='^(read|glob|grep|question|opencode_worktree_list|opencode_models|opencode_session_rename|opencode_list_mcp_resources|opencode_list_mcp_events|opencode_read_mcp_resource)$'
+    ok='^(read|glob|grep|question|opencode_worktree_list|opencode_models|opencode_session_rename|opencode_list_mcp_resources|opencode_list_mcp_events|opencode_read_mcp_resource|opencode_session_interrupt)$'
     bad="$(awk '/RAN WITHOUT ASKING/ {print $1}' "$tmpcfg.out" | grep -Ev "$ok" || true)"
     if [[ -n "$bad" ]]; then echo; echo "FAIL: these tools ran without asking: $(echo "$bad" | tr '\n' ' ')"; exit 1; fi
     echo; echo "PASS: no tool outside the expected list ran without asking."
