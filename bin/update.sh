@@ -20,7 +20,7 @@ die() { echo "guarded update: $*" >&2; exit 1; }
 refuse() { die "$* Nothing was changed."; }
 
 root=""; stage=""; backup=""
-# shellcheck disable=SC2329   # run by the EXIT trap
+# shellcheck disable=SC2317,SC2329   # run by the EXIT trap (older shellcheck calls this SC2317, newer SC2329)
 cleanup() {
   if [[ -n "$backup" && -e "$backup" ]]; then   # the old folder was moved into the stage and is not back (or has not been put in its final place): never delete it
     echo "guarded update: stopped halfway. Your previous folder is at $backup" >&2
