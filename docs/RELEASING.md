@@ -39,5 +39,5 @@ and BOTH must be attached. A release without the checksum file, or with a wrong 
 What the checksum does and does not do: it catches a damaged, truncated or swapped download. The checksum is published in the same place as the archive, so it does not
 protect against a release published by someone who should not be publishing (that would need signatures, and a key that people already trust).
 
-`bin/update.py` stays in the archive until 0.3.0 as an empty placeholder: the updater of a 0.1.x install refuses a release that has no `bin/update.py`, so removing it would stop those installs from updating.
+`bin/update.py` stays in the archive until 0.3.0 as a short placeholder: the updater of a 0.1.x install refuses a release that has no `bin/update.py`, so removing it would stop those installs from updating.
 Delete it (and this paragraph) in the first release after they have had time to update.

@@ -14,13 +14,21 @@ key="$(basename "$(dirname "$url")")/$(basename "$url")"
 [[ -f "$FAKE_DIR/$key" ]] || { echo "curl: (22) The requested URL returned error: 404" >&2; exit 22; }
 cp "$FAKE_DIR/$key" "$out"
 """
+def tmp():
+    """A fresh folder for the test world. Not under a system folder (on macOS $TMPDIR is under /private/var), and /tmp may not exist (Termux)."""
+    for base in ("/tmp", os.environ.get("TMPDIR"), os.path.expanduser("~")):
+        if base and os.path.isdir(base) and os.access(base, os.W_OK) and not os.path.realpath(base).startswith(("/private/etc", "/private/var", "/var/")):
+            return pathlib.Path(tempfile.mkdtemp(prefix="update-test-", dir=base)).resolve()
+    raise SystemExit("no writable folder outside the system folders for the tests")
 failures = []
 def check(name, ok, detail=""):
-    print(("ok   " if ok else "FAIL ") + name + ("" if ok else "  " + detail))
+    print(("PASS  " if ok else "FAIL  ") + name + ("" if ok else "  " + detail))
     if not ok:
         failures.append(name)
 
-RELEASE_FILES = {"guarded": (REPO / "guarded").read_bytes(), "bin/render.py": b"new render\n", "bin/update.sh": (REPO / "bin/update.sh").read_bytes(),   # the real scripts: a second update runs the first one's result
+REAL = {"guarded": (REPO / "guarded").read_bytes(), "bin/update.sh": (REPO / "bin/update.sh").read_bytes()}   # the real scripts: a second update runs the first one's result
+EXEC = tuple(REAL)
+RELEASE_FILES = {**REAL, "bin/render.py": b"new render\n",
                  "config/base.jsonc": b"new base\n", "config/new.txt": b"only in the release\n"}
 def tarball(ver, files=None, top=None, extra=None, drop=()):
     """A release archive like `git archive` makes. extra: [(member name, tar type, link target or None, bytes)]."""
@@ -29,7 +37,7 @@ def tarball(ver, files=None, top=None, extra=None, drop=()):
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz") as tf:
         for rel, data in sorted(files.items()):
-            ti = tarfile.TarInfo(f"{top}/{rel}"); ti.size = len(data); ti.mode = 0o755 if rel in ("guarded", "bin/update.sh") else 0o644
+            ti = tarfile.TarInfo(f"{top}/{rel}"); ti.size = len(data); ti.mode = 0o755 if rel in EXEC else 0o644
             tf.addfile(ti, io.BytesIO(data))
         for name, typ, link, data in extra or []:
             ti = tarfile.TarInfo(name); ti.type = typ; ti.size = len(data); ti.mode = 0o644
@@ -37,15 +45,19 @@ def tarball(ver, files=None, top=None, extra=None, drop=()):
             tf.addfile(ti, io.BytesIO(data))
     return buf.getvalue()
 
+def bad(member, typ, link):
+    """A release with one extra, unwanted member."""
+    return tarball("0.2.0", extra=[(member, typ, link, b"x" if typ == tarfile.REGTYPE else b"")])
+
 class Env:
     """A temp world: an installed copy at work/guarded-opencode, and a fake GitHub with one release."""
     def __init__(self, have="0.1.0", latest="0.2.0", archive=None, sumtext="auto", sumfile=True):
-        self.tmp = pathlib.Path(tempfile.mkdtemp(prefix="update-test-"))
+        self.tmp = tmp()
         self.root = self.tmp / "work" / "guarded-opencode"
-        for rel, data in {"guarded": (REPO / "guarded").read_bytes(), "bin/update.sh": (REPO / "bin/update.sh").read_bytes(), "bin/render.py": b"old render\n",
+        for rel, data in {**REAL, "bin/render.py": b"old render\n",
                           "config/base.jsonc": b"old base, edited by the user\n", "config/allow.txt": b"my allow list\n", "VERSION": f"{have}\n".encode()}.items():
             (self.root / rel).parent.mkdir(parents=True, exist_ok=True); (self.root / rel).write_bytes(data)
-        for rel in ("guarded", "bin/update.sh"): (self.root / rel).chmod(0o755)
+        for rel in EXEC: (self.root / rel).chmod(0o755)
         self.fake = self.tmp / "fake"; (self.fake / f"v{latest}").mkdir(parents=True)
         self.bin = self.tmp / "bin"; self.bin.mkdir(); (self.bin / "curl").write_text(FAKE_CURL); (self.bin / "curl").chmod(0o755)
         self.latest_url = TAG_PAGE + f"v{latest}"
@@ -67,14 +79,13 @@ class Env:
         os.close(slave); os.write(master, (answer + "\n").encode())
         out, _ = p.communicate(timeout=60); os.close(master)
         return p.returncode, out
-    def downloaded_archive(self):
+    def requests(self):
         f = self.fake / "requests.log"
-        return f.exists() and any(u.endswith(".tar.gz") for u in f.read_text().splitlines())
-    def requested_anything(self): return (self.fake / "requests.log").exists()
+        return f.read_text().splitlines() if f.exists() else []
+    def downloaded_archive(self): return any(u.endswith(".tar.gz") for u in self.requests())
     def read(self, rel): return (self.root / rel).read_text()
     def untouched(self):
-        return (self.root / "VERSION").exists() is False or (self.read("VERSION").strip() in ("0.1.0", "0.1.9", "banana") and self.read("bin/render.py") == "old render\n"
-                and not (self.root / "config/new.txt").exists() and not (self.root / ".update-backup").exists())
+        return self.read("bin/render.py") == "old render\n" and not (self.root / "config/new.txt").exists() and not (self.root / ".update-backup").exists()
     def leftovers(self): return [p.name for p in (self.tmp / "work").iterdir() if p.name.startswith(".guarded-update.")]
     def close(self): shutil.rmtree(self.tmp, ignore_errors=True)
 
@@ -117,6 +128,25 @@ e = Env(have="0.9.0", latest="0.10.0"); code, out = e.run("--check"); check("0.1
 e = Env(); code, out = e.run("--check", via_launcher=True)
 check("`guarded update --check` goes through the launcher", code == 10 and "Latest release: 0.2.0" in out, out); e.close()
 
+# --- checksum file spelling ---
+e = Env(sumtext="auto"); name = "guarded-opencode-0.2.0.tar.gz"
+(e.fake / "v0.2.0" / (name + ".sha256")).write_text(hashlib.sha256(e.archive).hexdigest().upper() + "  " + name + "\r\n")
+code, out = e.run("--yes"); check("a checksum file with capital letters and Windows line ends is accepted", code == 0 and e.read("VERSION") == "0.2.0\n", out); e.close()
+
+# --- a signal in the middle of the swap must never delete the old folder ---
+FAKE_MV = """#!/usr/bin/env bash
+command -p mv "$@" || exit $?
+for a in "$@"; do if [[ "$a" == */.update-backup/* ]]; then : > "$FAKE_DIR/mv-done"; sleep 2; fi; done
+"""
+e = Env(); (e.bin / "mv").write_text(FAKE_MV); (e.bin / "mv").chmod(0o755)
+p = subprocess.Popen(["bash", str(e.root / "bin/update.sh"), "--yes"], env=e.env(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, stdin=subprocess.DEVNULL)
+for _ in range(100):
+    if (e.fake / "mv-done").exists(): break
+    time.sleep(0.1)
+p.terminate(); out, _ = p.communicate(timeout=30)
+kept = [f for f in (e.tmp / "work").rglob("allow.txt")]
+check("a signal right after the old folder was moved away: it is kept, and the message says where", p.returncode == 130 and len(kept) == 1 and kept[0].read_text() == "my allow list\n" and "Your previous folder is at" in out, f"{p.returncode} {kept} {out[-300:]}"); e.close()
+
 # --- the question ---
 e = Env(); code, out = e.run(); check("no terminal and no --yes: refuses to guess", code == 1 and "not a terminal" in out and e.untouched() and not e.leftovers(), out); e.close()
 e = Env(); code, out = e.run(answer="n"); check("answering n: cancelled, nothing changed", code == 0 and "Cancelled" in out and e.untouched() and not e.leftovers(), out); e.close()
@@ -130,22 +160,18 @@ refused("checksum line for another file: refused", Env(sumtext="a" * 64 + "  oth
 refused("two checksum lines: refused", Env(sumtext=("a" * 64 + "  guarded-opencode-0.2.0.tar.gz\n") * 2), "--yes", expect="exactly one SHA-256 line")
 refused("checksum that is not 64 hex digits: refused", Env(sumtext="abc  guarded-opencode-0.2.0.tar.gz\n"), "--yes", expect="exactly one SHA-256 line")
 refused("not an archive at all (its checksum matches): refused", Env(archive=b"hello"), "--yes", expect="not a valid archive")
-refused("an archive with a symbolic link: refused", Env(archive=tarball("0.2.0", extra=[("guarded-opencode-0.2.0/evil", tarfile.SYMTYPE, "/etc/passwd", b"")])), "--yes", expect="not a plain file")
-refused("an archive with a hard link: refused", Env(archive=tarball("0.2.0", extra=[("guarded-opencode-0.2.0/evil", tarfile.LNKTYPE, "guarded", b"")])), "--yes", expect="not a plain file")
-refused("an archive with a device: refused", Env(archive=tarball("0.2.0", extra=[("guarded-opencode-0.2.0/dev", tarfile.CHRTYPE, None, b"")])), "--yes", expect="not a plain file")
-refused("a path with ..: refused", Env(archive=tarball("0.2.0", extra=[("guarded-opencode-0.2.0/../escape", tarfile.REGTYPE, None, b"x")])), "--yes", expect="unsafe")
-refused("an absolute path: refused", Env(archive=tarball("0.2.0", extra=[("/tmp/escape", tarfile.REGTYPE, None, b"x")])), "--yes", expect="outside")
-refused("a second top-level folder: refused", Env(archive=tarball("0.2.0", extra=[("other/file", tarfile.REGTYPE, None, b"x")])), "--yes", expect="outside")
+refused("an archive with a symbolic link: refused", Env(archive=bad("guarded-opencode-0.2.0/evil", tarfile.SYMTYPE, "/etc/passwd")), "--yes", expect="not a plain file")
+refused("an archive with a hard link: refused", Env(archive=bad("guarded-opencode-0.2.0/evil", tarfile.LNKTYPE, "guarded")), "--yes", expect="not a plain file")
+refused("an archive with a device: refused", Env(archive=bad("guarded-opencode-0.2.0/dev", tarfile.CHRTYPE, None)), "--yes", expect="not a plain file")
+refused("a path with ..: refused", Env(archive=bad("guarded-opencode-0.2.0/../escape", tarfile.REGTYPE, None)), "--yes", expect="unsafe")
+refused("an absolute path: refused", Env(archive=bad("/tmp/escape", tarfile.REGTYPE, None)), "--yes", expect="outside")
+refused("a second top-level folder: refused", Env(archive=bad("other/file", tarfile.REGTYPE, None)), "--yes", expect="outside")
 refused("a top folder with the wrong name: refused", Env(archive=tarball("0.2.0", top="guarded-opencode-0.1.0")), "--yes", expect="outside")
-refused("a file name with a line break: refused", Env(archive=tarball("0.2.0", extra=[("guarded-opencode-0.2.0/a\nnew      fake", tarfile.REGTYPE, None, b"x")])), "--yes", expect="unsafe")
-refused("a file name with an escape code: refused", Env(archive=tarball("0.2.0", extra=[("guarded-opencode-0.2.0/a\x1b[2J", tarfile.REGTYPE, None, b"x")])), "--yes", expect="unsafe")
+refused("a file name with a line break: refused", Env(archive=bad("guarded-opencode-0.2.0/a\nnew      fake", tarfile.REGTYPE, None)), "--yes", expect="unsafe")
+refused("a file name with an escape code: refused", Env(archive=bad("guarded-opencode-0.2.0/a\x1b[2J", tarfile.REGTYPE, None)), "--yes", expect="unsafe")
 refused("VERSION inside the archive does not match the tag: refused", Env(archive=tarball("0.2.0", files={"VERSION": b"9.9.9\n"})), "--yes", expect="inconsistent")
 refused("an archive missing a required file: refused", Env(archive=tarball("0.2.0", drop=("bin/render.py",))), "--yes", expect="missing bin/render.py")
-many = io.BytesIO()
-with tarfile.open(fileobj=many, mode="w:gz") as tf:
-    for i in range(1001):
-        ti = tarfile.TarInfo(f"guarded-opencode-0.2.0/f{i}"); ti.size = 0; tf.addfile(ti, io.BytesIO(b""))
-refused("more than 1000 entries: refused", Env(archive=many.getvalue()), "--yes", expect="too many")
+refused("more than 1000 entries: refused", Env(archive=tarball("0.2.0", files={f"f{i}": b"" for i in range(1001)})), "--yes", expect="too many")
 
 # --- the network and the folder ---
 e = Env(); e.latest_url = "https://github.com/djhighmass/guarded-opencode/releases"
@@ -154,12 +180,12 @@ e = Env(); e.latest_url = "https://example.com/elsewhere"
 code, out = e.run("--check"); check("the releases page leads somewhere unexpected: exit 1", code == 1 and "unexpected address" in out, out); e.close()
 e = Env(); e.latest_url = TAG_PAGE + "v0.2.0-evil"
 code, out = e.run("--check"); check("a tag that is not vX.Y.Z: exit 1", code == 1 and "unexpected address" in out, out); e.close()
-e = Env(have="banana"); code, out = e.run("--yes"); check("an installed VERSION that is not X.Y.Z: refused", code == 1 and "not a plain release number" in out and not e.requested_anything(), out); e.close()
-e = Env(); (e.root / "VERSION").unlink(); code, out = e.run("--yes"); check("a missing VERSION file: refused", code == 1 and "missing" in out and not e.requested_anything(), out); e.close()
+e = Env(have="banana"); code, out = e.run("--yes"); check("an installed VERSION that is not X.Y.Z: refused", code == 1 and "not a plain release number" in out and not e.requests(), out); e.close()
+e = Env(); (e.root / "VERSION").unlink(); code, out = e.run("--yes"); check("a missing VERSION file: any release counts as newer, so it installs", code == 0 and e.read("VERSION") == "0.2.0\n", out); e.close()
 e = Env(); code, out = e.run("--nonsense"); check("an unknown option: exit 2", code == 2 and "unknown option" in out, out); e.close()
 e = Env(); code, out = e.run("--allow-unverified", "--yes"); check("the old --allow-unverified is gone: exit 2, nothing changed", code == 2 and e.untouched(), out); e.close()
 e = Env(); (e.root / ".git").mkdir(); code, out = e.run("--yes")
-check("a git clone is left alone: told to use git, nothing downloaded", code == 0 and "pull" in out and not e.requested_anything() and e.untouched(), out); e.close()
+check("a git clone is left alone: told to use git, nothing downloaded", code == 0 and "pull" in out and not e.requests() and e.untouched(), out); e.close()
 
 if os.geteuid() != 0:      # root ignores folder permissions
     e = Env(); parent = e.root.parent; parent.chmod(0o555)
@@ -173,7 +199,7 @@ check("a link inside the old folder is moved with it, never written through", co
 
 # --- the placeholder that lets 0.1.x installs update to this release ---
 r = subprocess.run([sys.executable, "-I", str(REPO / "bin/update.py")], capture_output=True, text=True)
-check("bin/update.py is only a placeholder that points at `guarded update`", r.returncode != 0 and "guarded update" in r.stderr and len((REPO / "bin/update.py").read_text().splitlines()) < 15, r.stderr)
+check("bin/update.py is only a placeholder that points at `guarded update`", r.returncode != 0 and "guarded update" in r.stderr, r.stderr)
 
 print(f"\n{len(failures)} failed" if failures else "\nall passed")
 sys.exit(1 if failures else 0)

@@ -24,7 +24,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Shell syntax
-        run: bash -n guarded bin/update.sh
+        run: for f in guarded bin/update.sh; do bash -n "$f"; done
       - name: Shellcheck
         run: shellcheck guarded bin/update.sh      # preinstalled on the runner; any finding fails the check
       - name: Python syntax

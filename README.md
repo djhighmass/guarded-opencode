@@ -207,7 +207,7 @@ Nothing is written into your project folders by this tool.
 |---|---|
 | `guarded` | the launcher |
 | `VERSION` | the release number, used by `guarded update` (must match the release tag) |
-| `bin/` | helpers: `render.py` (builds the settings), `plugin.py` (pinned plugin installer), `sandbox_check.py` (sandbox self-test), `update.sh` (`guarded update`), `update.py` (an empty placeholder, only so that 0.1.x installs can update to this release; to be deleted) |
+| `bin/` | helpers: `render.py` (builds the settings), `plugin.py` (pinned plugin installer), `sandbox_check.py` (sandbox self-test), `update.sh` (`guarded update`), `update.py` (a short placeholder, only so that 0.1.x installs can update to this release; to be deleted) |
 | `config/base.jsonc` | the guard rules (edit here, never the generated copy) |
 | `config/AGENTS.md` | the short instructions the agent always sees |
 | `config/models.tsv` | model names and each provider's stated data terms |
