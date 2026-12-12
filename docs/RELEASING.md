@@ -1,6 +1,6 @@
 # Releasing
 
-For the maintainer. A release has three parts: the tag, the archive attached to it, and a checksum file next to the archive. `guarded update` uses the checksum
+For the maintainer. A release has three parts: the tag, the archive attached to it, and a checksum file next to the archive. `guarded update` requires the checksum
 to check that what it downloaded is what was published.
 
 Run it as a script (`bash release.sh`) so that any failed step stops everything. It builds the files, uploads them to a DRAFT release, downloads them back and checks them,
@@ -34,8 +34,10 @@ gh release edit "v$VER" --draft=false --latest      # only now does the release 
 ```
 
 The two attached files must be named exactly `guarded-opencode-$VER.tar.gz` and `guarded-opencode-$VER.tar.gz.sha256` (the updater builds those addresses from the version),
-and BOTH must be attached. A release with neither is only installed at the prompt or with `--allow-unverified` (`guarded update` says it cannot verify the download), and a release with the checksum and no archive file,
-or a wrong archive file name, makes every `guarded update` fail until it is fixed. Do the last three lines: they are the check that a user's download will verify.
+and BOTH must be attached. A release without the checksum file, or with a wrong archive file name, makes every `guarded update` refuse until it is fixed. Do the last three lines: they are the check that a user's download will verify.
 
 What the checksum does and does not do: it catches a damaged, truncated or swapped download. The checksum is published in the same place as the archive, so it does not
 protect against a release published by someone who should not be publishing (that would need signatures, and a key that people already trust).
+
+`bin/update.py` stays in the archive until 0.3.0 as an empty placeholder: the updater of a 0.1.x install refuses a release that has no `bin/update.py`, so removing it would stop those installs from updating.
+Delete it (and this paragraph) in the first release after they have had time to update.
