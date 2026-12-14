@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tests for `guarded update` (bin/update.sh). No network: a fake `curl` first on PATH serves fixture files. Run: python3 -I checks/update_test.py"""
-import hashlib, io, os, pathlib, pty, shutil, subprocess, sys, tarfile, tempfile, time
+import gzip, hashlib, io, os, pathlib, pty, shutil, subprocess, sys, tarfile, tempfile, time
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 TAG_PAGE = "https://github.com/djhighmass/guarded-opencode/releases/tag/"
@@ -68,7 +68,7 @@ class Env:
             text = f"{hashlib.sha256(self.archive).hexdigest()}  {name}\n" if sumtext == "auto" else sumtext
             (self.fake / f"v{latest}" / (name + ".sha256")).write_text(text)
     def env(self):
-        return dict(os.environ, PATH=f"{self.bin}:{os.environ['PATH']}", FAKE_DIR=str(self.fake), FAKE_LATEST=self.latest_url)
+        return dict(os.environ, PATH=f"{self.bin}:{os.environ['PATH']}", FAKE_DIR=str(self.fake), FAKE_LATEST=self.latest_url, **getattr(self, "extra_env", {}))
     def run(self, *args, via_launcher=False, answer=None):
         cmd = [str(self.root / "guarded"), "update", *args] if via_launcher else ["bash", str(self.root / "bin/update.sh"), *args]
         if answer is None:
@@ -95,18 +95,18 @@ def refused(name, env, *args, expect=""):
     env.close()
 
 # --- the basic outcomes ---
-e = Env()
+e = Env(); (e.bin / "date").write_text("#!/usr/bin/env bash\necho 20261212-120000\n"); (e.bin / "date").chmod(0o755)   # a clock stuck at one second: the backup names must still differ
 code, out = e.run("--yes")
 backups = sorted((e.root / ".update-backup").iterdir()) if (e.root / ".update-backup").exists() else []
 check("--yes: installs the release (files replaced, new file added, VERSION new)", code == 0 and e.read("VERSION") == "0.2.0\n" and e.read("bin/render.py") == "new render\n" and e.read("config/new.txt") == "only in the release\n", f"{code} {out[-300:]}")
 check("--yes: the whole old folder is kept in .update-backup/<time>/ (your edited copy, and files the release does not have)", len(backups) == 1 and (backups[0] / "config/base.jsonc").read_text() == "old base, edited by the user\n" and (backups[0] / "config/allow.txt").read_text() == "my allow list\n" and (backups[0] / "VERSION").read_text() == "0.1.0\n")
 check("--yes: the list says what is new and what changed", "changed  config/base.jsonc" in out and "new      config/new.txt" in out and not (e.root / "config/allow.txt").exists(), out)
 check("--yes: the exec bit is kept and no staging folder is left behind", os.access(e.root / "guarded", os.X_OK) and not e.leftovers())
-(e.root / "VERSION").write_text("0.1.9\n"); time.sleep(1.1)       # pretend we are older again: a second update
+(e.root / "VERSION").write_text("0.1.9\n")   # pretend we are older again: a second update, with the clock at the same second as the first
 first = backups[0].name
 code2, out2 = e.run("--yes")
 names = sorted(p.name for p in (e.root / ".update-backup").iterdir())
-check("a second update keeps the earlier backup beside the new one (no nesting)", code2 == 0 and len(names) == 2 and first in names and not (e.root / ".update-backup" / names[-1] / ".update-backup").exists(), f"{code2} {names} {out2[-200:]}")
+check("a second update, in the same second, keeps the earlier backup beside the new one (distinct names, no nesting)", code2 == 0 and len(names) == 2 and first in names and not any((e.root / ".update-backup" / n / ".update-backup").exists() for n in names), f"{code2} {names} {out2[-200:]}")
 e.close()
 
 e = Env()
@@ -146,6 +146,29 @@ for _ in range(100):
 p.terminate(); out, _ = p.communicate(timeout=30)
 kept = [f for f in (e.tmp / "work").rglob("allow.txt")]
 check("a signal right after the old folder was moved away: it is kept, and the message says where", p.returncode == 130 and len(kept) == 1 and kept[0].read_text() == "my allow list\n" and "Your previous folder is at" in out, f"{p.returncode} {kept} {out[-300:]}"); e.close()
+
+# --- hostile inputs: a sparse file, a settings folder inside the install folder, a symlinked backup folder ---
+def sparse_archive(mode000):      # tiny in the archive, 100 MB once unpacked (the tar-stream size check does not see it); mode000: the big file is also unreadable
+    with tempfile.TemporaryDirectory() as d:
+        src = pathlib.Path(d) / "guarded-opencode-0.2.0"; src.mkdir()
+        for rel, data in {**RELEASE_FILES, "VERSION": b"0.2.0\n"}.items():
+            (src / rel).parent.mkdir(parents=True, exist_ok=True); (src / rel).write_bytes(data)
+        with open(src / "bin/render.py", "wb") as f: f.truncate(100 * 1024 * 1024)
+        out = str(pathlib.Path(d) / "a.tar")
+        tar = ["tar", "--sparse", "-C", d]
+        steps = [tar + ["-cf", out, "--exclude=bin/render.py", "guarded-opencode-0.2.0"], tar + ["-rf", out, "--mode=a-rwx", "guarded-opencode-0.2.0/bin/render.py"]] if mode000 else [tar + ["-cf", out, "guarded-opencode-0.2.0"]]
+        if any(subprocess.run(c, capture_output=True).returncode for c in steps): return None
+        return gzip.compress(pathlib.Path(out).read_bytes())
+for mode000, label in ((False, "a sparse file that unpacks to 100 MB"), (True, "an unreadable (mode 000) sparse file that unpacks to 100 MB")):
+    sparse = sparse_archive(mode000)
+    if sparse is None: print("skip  the sparse-file test (this tar has no --sparse or --mode)")
+    else: refused(label + ": refused", Env(archive=sparse), "--yes", expect="than expected")   # either size check may be the one that refuses it (a filesystem without holes stores the zeros in the archive)
+e = Env(); e.extra_env = {"GUARDED_STATE": str(e.root / "state")}; (e.root / "state").mkdir(); (e.root / "state/history").write_text("mine\n")
+code, out = e.run("--yes"); check("a settings folder inside the install folder: refused, and nothing moved", code == 1 and "settings folder" in out and (e.root / "state/history").read_text() == "mine\n" and e.untouched() and not e.requests(), out); e.close()
+e = Env(); e.extra_env = {"GUARDED_STATE": str(e.tmp / "elsewhere")}; (e.tmp / "elsewhere").mkdir()
+code, out = e.run("--yes"); check("a settings folder outside the install folder: no problem", code == 0 and e.read("VERSION") == "0.2.0\n", out); e.close()
+e = Env(); outside = e.tmp / "outside"; outside.mkdir(); (outside / "marker").write_text("x"); (e.root / ".update-backup").symlink_to(outside)
+code, out = e.run("--yes"); check("a symbolic-link .update-backup: refused, and the folder it points to is not touched", code == 1 and "symbolic link" in out and (outside / "marker").exists() and not e.requests(), out); e.close()
 
 # --- the question ---
 e = Env(); code, out = e.run(); check("no terminal and no --yes: refuses to guess", code == 1 and "not a terminal" in out and e.untouched() and not e.leftovers(), out); e.close()

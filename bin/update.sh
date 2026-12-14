@@ -79,6 +79,11 @@ main() {
     echo "  git -C '$root' pull --ff-only"
     return 0
   fi
+  [[ ! -L "$root/.update-backup" ]] \
+    || refuse ".update-backup is a symbolic link, and I will not move things in and out through a link. Replace it with a regular folder (or remove it), then run guarded update again."
+  local state="${GUARDED_STATE:-${XDG_DATA_HOME:-${HOME:-}/.local/share}/guarded-opencode}"   # where guarded keeps history, sign-ins and plugins: the same expression as STATE in guarded (line 8); keep the two in step
+  [[ ! -d "$state" ]] || state="$(cd "$state" && pwd -P)"
+  case "$state/" in "$root"/*) refuse "your settings folder ($state) is inside this folder, and the swap would move it into the backup. Move it somewhere outside (and set GUARDED_STATE to the new place), then run guarded update again." ;; esac
   local tool
   for tool in curl tar gzip mktemp; do command -v "$tool" >/dev/null || refuse "needs '$tool', which is not installed."; done
   if command -v sha256sum >/dev/null; then sum=(sha256sum)
@@ -136,8 +141,11 @@ main() {
     [[ "$line" =~ ^[-d][-rwxsStT]{9}[[:space:]] ]] || refuse "the download has something that is not a plain file or folder ($line); refusing."
   done <<< "$types"
   tar -xzf "$dl/$name" -C "$new" --strip-components=1 --no-same-owner || refuse "could not unpack the download."
+  chmod -R u+rX -- "$new"   # a file or folder unpacked with no read permission would hide its size from the check below
 
   local f   # (only bash 3.2 features from here on: no globstar, no ${x,,}: this must run on a stock Mac)
+  # the real contents of what was unpacked, bounded like the check above: a sparse file is tiny in the archive and huge here
+  [[ "$(find "$new" -type f -exec cat {} + 2>/dev/null | head -c $((MAX_UNPACKED + 1)) | wc -c)" -le "$MAX_UNPACKED" ]] || refuse "the download unpacks to more than expected; refusing."
   for f in "${REQUIRED[@]}"; do [[ -f "$new/$f" ]] || refuse "the download does not look like guarded-opencode (missing $f)."; done
   [[ "$(tr -d '[:space:]' < "$new/VERSION")" == "$ver" ]] || refuse "this release is inconsistent (its VERSION file does not say $ver)."
 
@@ -162,7 +170,7 @@ main() {
     case "$answer" in [yY]|[yY][eE][sS]) ;; *) echo "Cancelled. Nothing was changed."; return 0 ;; esac
   fi
 
-  backup="$new/.update-backup/$(date +%Y%m%d-%H%M%S)"
+  backup="$new/.update-backup/$(date +%Y%m%d-%H%M%S)-$$"   # the process id keeps two updates in the same second apart
   mkdir -p "$new/.update-backup"
   mv -- "$root" "$backup" || refuse "could not move $root out of the way."
   if ! mv -- "$new" "$root"; then
