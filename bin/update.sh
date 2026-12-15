@@ -3,10 +3,10 @@
 # Usage:  guarded update [--check] [--yes]
 #   --check   only look: exit status 10 = a newer release exists; 0 = up to date (or a git clone: use git); anything else = an error
 #   --yes     do not ask before swapping (for scripts)
-# It downloads the release's archive and its SHA-256 checksum over https (no checksum: refused) and refuses an archive with anything unexpected in it.
-# It unpacks the release next to this folder, lists what is new or different, asks, then moves this whole folder to .update-backup/<date-time>/
-# inside the new one and puts the new one in its place. Nothing is deleted. It never runs anything it downloaded, but `guarded` does the next time
-# you start it (and so does `guarded check`, so that cannot detect a bad release). Releases are not signed: see docs/KNOWN-GAPS.md.
+# Downloads the release archive and its SHA-256 checksum over https (no checksum: refused), unpacks it next to this folder, lists what is new or
+# different, asks, then moves this whole folder into .update-backup/<date-time>-<pid>/ inside the new one and puts the new one in its place.
+# Nothing is deleted and nothing downloaded is run here. Releases are not signed: see docs/KNOWN-GAPS.md.
+# Only bash 3.2 features (a stock Mac): no globstar, no ${x,,}.
 set -euo pipefail
 
 REPO="djhighmass/guarded-opencode"
@@ -22,7 +22,7 @@ refuse() { die "$* Nothing was changed."; }
 root=""; stage=""; backup=""
 # shellcheck disable=SC2317,SC2329   # run by the EXIT trap (older shellcheck calls this SC2317, newer SC2329)
 cleanup() {
-  if [[ -n "$backup" && -e "$backup" ]]; then   # the old folder was moved into the stage and is not back (or has not been put in its final place): never delete it
+  if [[ -n "$backup" && -e "$backup" ]]; then   # the old folder is inside the stage, not yet in its final place: never delete it
     echo "guarded update: stopped halfway. Your previous folder is at $backup" >&2
     echo "  To go back to it:  mv '$backup' '$root'   (if '$root' does not exist yet)" >&2
   elif [[ -n "$stage" ]]; then
@@ -81,9 +81,10 @@ main() {
   fi
   [[ ! -L "$root/.update-backup" ]] \
     || refuse ".update-backup is a symbolic link, and I will not move things in and out through a link. Replace it with a regular folder (or remove it), then run guarded update again."
-  local state="${GUARDED_STATE:-${XDG_DATA_HOME:-${HOME:-}/.local/share}/guarded-opencode}"   # where guarded keeps history, sign-ins and plugins: the same expression as STATE in guarded (line 8); keep the two in step
+  local state="${GUARDED_STATE:-${XDG_DATA_HOME:-${HOME:-}/.local/share}/guarded-opencode}"   # guarded passes its own STATE; this fallback is for running the script directly
   [[ ! -d "$state" ]] || state="$(cd "$state" && pwd -P)"
-  case "$state/" in "$root"/*) refuse "your settings folder ($state) is inside this folder, and the swap would move it into the backup. Move it somewhere outside (and set GUARDED_STATE to the new place), then run guarded update again." ;; esac
+  [[ "$state/" != "$root"/* ]] \
+    || refuse "your settings folder ($state) is inside this folder, and the swap would move it into the backup. Move it somewhere outside (and set GUARDED_STATE to the new place), then run guarded update again."
   local tool
   for tool in curl tar gzip mktemp; do command -v "$tool" >/dev/null || refuse "needs '$tool', which is not installed."; done
   if command -v sha256sum >/dev/null; then sum=(sha256sum)
@@ -112,11 +113,12 @@ main() {
   echo "Looking for a checksum at $base/$name.sha256 ..."
   fetch "$base/$name.sha256" "$dl/sum" 4096 \
     || refuse "could not download the release's checksum file. A release with no checksum is refused, because the download could not be verified."
-  local expected="" line n=0 w1 w2 extra
+  local expected="" w1 w2 extra   # one hash per matching line, newline-separated: exactly one 64-hex line is accepted
   while read -r w1 w2 extra || [[ -n "$w1" ]]; do
-    [[ -z "$extra" && "${w2#\*}" == "$name" ]] && { expected="$(printf '%s' "$w1" | tr 'A-F' 'a-f')"; n=$((n + 1)); }
+    [[ -z "$extra" && "${w2#\*}" == "$name" ]] && expected="$expected$(printf '%s' "$w1" | tr 'A-F' 'a-f')"$'\n'
   done < <(tr -d '\r' < "$dl/sum")
-  [[ $n == 1 && "$expected" =~ ^[0-9a-f]{64}$ ]] \
+  expected="${expected%$'\n'}"
+  [[ "$expected" =~ ^[0-9a-f]{64}$ ]] \
     || refuse "the release's checksum file must contain exactly one SHA-256 line for $name; refusing."
   echo "Downloading $base/$name ..."
   fetch "$base/$name" "$dl/$name" "$MAX_ARCHIVE" || refuse "could not download the release archive."
@@ -127,23 +129,20 @@ main() {
 
   # look inside before unpacking anything (the size check is bounded, so a small archive that expands enormously is never fully expanded)
   [[ "$(gzip -dc -- "$dl/$name" | head -c $((MAX_UNPACKED + 1)) | wc -c)" -le "$MAX_UNPACKED" ]] || refuse "the download is larger than expected; refusing."
-  local names types
+  local names types line f
   names="$(tar -tzf "$dl/$name")" || refuse "the download is not a valid archive; refusing."
   types="$(tar -tvzf "$dl/$name")" || refuse "the download is not a valid archive; refusing."
-  local count=0
+  (( $(wc -l <<< "$names") <= MAX_ENTRIES )) || refuse "the download has too many entries; refusing."
   while IFS= read -r line; do
-    count=$((count + 1))
     [[ "$line" == "$top" || "$line" == "$top/"* ]] || refuse "the download has a file outside $top/ ($line); refusing."
     [[ "/$line/" != */../* && "$line" =~ ^[A-Za-z0-9._@+/\ -]+$ ]] || refuse "unsafe file name in the download ($line); refusing."
   done <<< "$names"
-  (( count <= MAX_ENTRIES )) || refuse "the download has too many entries; refusing."
   while IFS= read -r line; do   # the first mode character is the entry type: only plain files and folders pass (GNU tar and bsdtar print it the same way)
     [[ "$line" =~ ^[-d][-rwxsStT]{9}[[:space:]] ]] || refuse "the download has something that is not a plain file or folder ($line); refusing."
   done <<< "$types"
   tar -xzf "$dl/$name" -C "$new" --strip-components=1 --no-same-owner || refuse "could not unpack the download."
   chmod -R u+rX -- "$new"   # a file or folder unpacked with no read permission would hide its size from the check below
 
-  local f   # (only bash 3.2 features from here on: no globstar, no ${x,,}: this must run on a stock Mac)
   # the real contents of what was unpacked, bounded like the check above: a sparse file is tiny in the archive and huge here
   [[ "$(find "$new" -type f -exec cat {} + 2>/dev/null | head -c $((MAX_UNPACKED + 1)) | wc -c)" -le "$MAX_UNPACKED" ]] || refuse "the download unpacks to more than expected; refusing."
   for f in "${REQUIRED[@]}"; do [[ -f "$new/$f" ]] || refuse "the download does not look like guarded-opencode (missing $f)."; done
@@ -166,7 +165,7 @@ main() {
   if (( ! yes )); then
     [[ -t 0 ]] || refuse "not a terminal, so I cannot ask. Re-run with --yes if you want it applied."
     local answer=""
-    read -r -p "Apply these changes? [y/N] " answer || answer=""
+    read -r -p "Apply these changes? [y/N] " answer || true
     case "$answer" in [yY]|[yY][eE][sS]) ;; *) echo "Cancelled. Nothing was changed."; return 0 ;; esac
   fi
 
@@ -178,11 +177,11 @@ main() {
     die "could not put the new folder in place."   # cleanup() prints where the old folder is
   fi
   # older backups were inside the folder that was just moved: lift them up so they do not nest deeper at every update
-  local stamp="${backup##*/}" old="$root/.update-backup/${backup##*/}"
+  local old="$root/.update-backup/${backup##*/}"
   backup=""   # the old folder is now in its final place: cleanup() has nothing to keep
   for f in "$old"/.update-backup/*; do [[ -e "$f" ]] && mv -n -- "$f" "$root/.update-backup/"; done || true
   rmdir "$old/.update-backup" 2>/dev/null || true
-  echo "Updated to $ver ($count_changed file(s) new or different). Your previous folder is saved in $root/.update-backup/$stamp"
+  echo "Updated to $ver ($count_changed file(s) new or different). Your previous folder is saved in $old"
   echo "Next: run  guarded check"
 }
 
