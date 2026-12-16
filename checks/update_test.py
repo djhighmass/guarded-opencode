@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tests for `guarded update` (bin/update.sh). No network: a fake `curl` first on PATH serves fixture files. Run: python3 -I checks/update_test.py"""
-import gzip, hashlib, io, os, pathlib, pty, shutil, subprocess, sys, tarfile, tempfile, time
+import gzip, hashlib, io, os, pathlib, pty, shlex, shutil, subprocess, sys, tarfile, tempfile, time
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 TAG_PAGE = "https://github.com/djhighmass/guarded-opencode/releases/tag/"
@@ -51,9 +51,9 @@ def bad(member, typ, link):
 
 class Env:
     """A temp world: an installed copy at work/guarded-opencode, and a fake GitHub with one release."""
-    def __init__(self, have="0.1.0", latest="0.2.0", archive=None, sumtext="auto", sumfile=True):
+    def __init__(self, have="0.1.0", latest="0.2.0", archive=None, sumtext="auto", sumfile=True, work="work"):
         self.tmp = tmp()
-        self.root = self.tmp / "work" / "guarded-opencode"
+        self.work = self.tmp / work; self.root = self.work / "guarded-opencode"
         for rel, data in {**REAL, "bin/render.py": b"old render\n",
                           "config/base.jsonc": b"old base, edited by the user\n", "config/allow.txt": b"my allow list\n", "VERSION": f"{have}\n".encode()}.items():
             (self.root / rel).parent.mkdir(parents=True, exist_ok=True); (self.root / rel).write_bytes(data)
@@ -91,7 +91,7 @@ class Env:
     def read(self, rel): return (self.root / rel).read_text()
     def untouched(self):
         return self.read("bin/render.py") == "old render\n" and not (self.root / "config/new.txt").exists() and not (self.root / ".update-backup").exists()
-    def leftovers(self): return [p.name for p in (self.tmp / "work").iterdir() if p.name.startswith(".guarded-update.")]
+    def leftovers(self): return [p.name for p in self.work.iterdir() if p.name.startswith(".guarded-update.")]
     def close(self): shutil.rmtree(self.tmp, ignore_errors=True)
     def __enter__(self): return self
     def __exit__(self, *exc): self.close()
@@ -108,6 +108,7 @@ with Env() as e:
     backups = sorted((e.root / ".update-backup").iterdir()) if (e.root / ".update-backup").exists() else []
     check("--yes: installs the release (files replaced, new file added, VERSION new)", code == 0 and e.read("VERSION") == "0.2.0\n" and e.read("bin/render.py") == "new render\n" and e.read("config/new.txt") == "only in the release\n", f"{code} {out[-300:]}")
     check("--yes: the whole old folder is kept in .update-backup/<time>/ (your edited copy, and files the release does not have)", len(backups) == 1 and (backups[0] / "config/base.jsonc").read_text() == "old base, edited by the user\n" and (backups[0] / "config/allow.txt").read_text() == "my allow list\n" and (backups[0] / "VERSION").read_text() == "0.1.0\n")
+    check("--yes: the backup folder is private (mode 700)", (e.root / ".update-backup").stat().st_mode & 0o777 == 0o700)
     check("--yes: the list says what is new and what changed", "changed  config/base.jsonc" in out and "new      config/new.txt" in out and not (e.root / "config/allow.txt").exists(), out)
     check("--yes: the closing hint names the launcher by its full path", f"Next: run  {e.root}/guarded check" in out, out)
     check("--yes: the exec bit is kept and no staging folder is left behind", os.access(e.root / "guarded", os.X_OK) and not e.leftovers())
@@ -145,15 +146,17 @@ with Env(sumtext="auto") as e:
 FAKE_MV = """command -p mv "$@" || exit $?
 for a in "$@"; do if [[ "$a" == */.update-backup/* ]]; then : > "$FAKE_DIR/mv-done"; sleep 0.5; fi; done
 """
-with Env() as e:
+with Env(work="Pat's tools") as e:      # a quote in the path
     e.shim("mv", FAKE_MV)
     p = subprocess.Popen(["bash", str(e.root / "bin/update.sh"), "--yes"], env=e.env(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, stdin=subprocess.DEVNULL)
     for _ in range(100):
         if (e.fake / "mv-done").exists(): break
         time.sleep(0.1)
     p.terminate(); out, _ = p.communicate(timeout=30)
-    kept = [f for f in (e.tmp / "work").rglob("allow.txt")]
+    kept = [f for f in e.work.rglob("allow.txt")]
     check("a signal right after the old folder was moved away: it is kept, and the message says where", p.returncode == 130 and len(kept) == 1 and kept[0].read_text() == "my allow list\n" and "Your previous folder is at" in out, f"{p.returncode} {kept} {out[-300:]}")
+    mv = [l for l in out.splitlines() if l.strip().startswith("mv ")]
+    check("the printed recovery command is a valid shell command that moves the kept folder back", len(mv) == 1 and shlex.split(mv[0]) == ["mv", str(kept[0].parents[1]), str(e.root)], f"{mv} {kept}")
 
 # --- hostile inputs: a sparse file, a settings folder inside the install folder, a symlinked backup folder ---
 def sparse_archive(mode000):      # tiny in the archive, 100 MB once unpacked (the tar-stream size check does not see it); mode000: the big file is also unreadable

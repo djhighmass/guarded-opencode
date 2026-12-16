@@ -24,7 +24,7 @@ root=""; stage=""; backup=""
 cleanup() {
   if [[ -n "$backup" && -e "$backup" ]]; then   # the old folder is inside the stage, not yet in its final place: never delete it
     echo "guarded update: stopped halfway. Your previous folder is at $backup" >&2
-    echo "  To go back to it:  mv '$backup' '$root'   (if '$root' does not exist yet)" >&2
+    printf '  If %q does not exist yet, to go back to it:\n    mv %q %q\n' "$root" "$backup" "$root" >&2
   elif [[ -n "$stage" ]]; then
     rm -rf -- "$stage"
   fi
@@ -164,7 +164,7 @@ main() {
   # the question may have sat open while something else (a second update) replaced this folder: do not install over, or back to, a different version
   [[ "$(read_version)" == "$have" ]] || refuse "this folder changed while the question was open (another update?). Nothing was changed; run guarded update again."
   backup="$new/.update-backup/$(date +%Y%m%d-%H%M%S)-$$"   # the process id keeps two updates in the same second apart
-  mkdir -p "$new/.update-backup"
+  mkdir -p "$new/.update-backup" && chmod 700 "$new/.update-backup"   # private: backups hold your edited files
   mv -- "$root" "$backup" || refuse "could not move $root out of the way."
   if ! mv -- "$new" "$root"; then
     if mv -- "$backup" "$root"; then refuse "could not put the new folder in place; the old one is back."; fi
