@@ -32,7 +32,7 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT TERM HUP
 
-CURL=(curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --user-agent guarded-opencode)   # https only, also after redirects
+CURL=(curl -q --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --user-agent guarded-opencode)   # -q (must be first): ignore ~/.curlrc, which could switch certificate checks off. https only, also after redirects
 fetch() {   # fetch URL DEST LIMIT
   "${CURL[@]}" --max-time 120 --max-filesize "$3" --output "$2" "$1"
 }
@@ -52,15 +52,9 @@ latest_tag() {
 
 hash_of() { local out; out="$("${sum[@]}" < "$1")"; echo "${out%% *}"; }   # from stdin: the tools then print no file name, and no leading backslash for odd names
 
-newer() {   # newer A B: is version A higher than version B? (both are X.Y.Z)
-  local IFS=. i; local -a a b
-  read -ra a <<< "$1"; read -ra b <<< "$2"
-  for i in 0 1 2; do
-    (( 10#${a[i]} > 10#${b[i]} )) && return 0
-    (( 10#${a[i]} < 10#${b[i]} )) && return 1
-  done
-  return 1
-}
+read_version() { local d="${1:-$root}"; if [[ -f "$d/VERSION" ]]; then tr -d '[:space:]' < "$d/VERSION"; else echo "0.0.0"; fi; }   # read_version [folder]; no VERSION file (a damaged copy) counts as 0.0.0, so any release is newer
+
+newer() { [[ "$(printf '%s\n%s\n' "$1" "$2" | sort -t. -k1,1n -k2,2n -k3,3n | tail -1)" == "$1" ]]; }   # is version A higher than B? (both X.Y.Z; POSIX sort, as sort -V is missing on a stock Mac)
 
 main() {
   local check=0 yes=0 arg
@@ -79,30 +73,31 @@ main() {
     echo "  git -C '$root' pull --ff-only"
     return 0
   fi
-  [[ ! -L "$root/.update-backup" ]] \
-    || refuse ".update-backup is a symbolic link, and I will not move things in and out through a link. Replace it with a regular folder (or remove it), then run guarded update again."
-  local state="${GUARDED_STATE:-${XDG_DATA_HOME:-${HOME:-}/.local/share}/guarded-opencode}"   # guarded passes its own STATE; this fallback is for running the script directly
-  [[ ! -d "$state" ]] || state="$(cd "$state" && pwd -P)"
-  [[ "$state/" != "$root"/* ]] \
-    || refuse "your settings folder ($state) is inside this folder, and the swap would move it into the backup. Move it somewhere outside (and set GUARDED_STATE to the new place), then run guarded update again."
   local tool
   for tool in curl tar gzip mktemp; do command -v "$tool" >/dev/null || refuse "needs '$tool', which is not installed."; done
   if command -v sha256sum >/dev/null; then sum=(sha256sum)
   elif command -v shasum >/dev/null; then sum=(shasum -a 256)
   else refuse "needs 'sha256sum' (or 'shasum'), which is not installed."; fi
 
-  local have="0.0.0"   # no VERSION file (a damaged copy): any release counts as newer
-  if [[ -f "$root/VERSION" ]]; then
-    have="$(tr -d '[:space:]' < "$root/VERSION")"
-    [[ "$have" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
-      || refuse "the installed VERSION ($have) is not a plain release number like 0.1.0, so I cannot tell whether this would be a downgrade. Fix or delete the VERSION file if you want to update."
-  fi
+  local have
+  have="$(read_version)"
+  [[ "$have" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+    || refuse "the installed VERSION ($have) is not a plain release number like 0.1.0, so I cannot tell whether this would be a downgrade. Fix or delete the VERSION file if you want to update."
   local tag ver
   tag="$(latest_tag)"; ver="${tag#v}"
   echo "Installed version: $have   Latest release: $ver"
   if [[ "$have" == "$ver" ]]; then echo "Already up to date."; return 0; fi
   if ! newer "$ver" "$have"; then echo "Your version is newer than the latest release; nothing to do."; return 0; fi
   if (( check )); then echo "(--check: nothing was changed. An update is available: exit status 10.)"; return 10; fi
+
+  # from here on this folder gets swapped, so refuse what the swap would damage
+  [[ ! -L "$root/.update-backup" ]] \
+    || refuse ".update-backup is a symbolic link, and I will not move things in and out through a link. Replace it with a regular folder (or remove it), then run guarded update again."
+  local state="${GUARDED_STATE:-${XDG_DATA_HOME:-${HOME:-}/.local/share}/guarded-opencode}" s   # guarded passes its own STATE; this fallback is for running the script directly
+  for s in "$state" "$(cd "$state" 2>/dev/null && pwd -P)"; do   # as configured and with links followed: a link inside this folder to a folder outside it would be moved away too
+    [[ "$s/" != "$root"/* ]] \
+      || refuse "your settings folder ($s) is inside this folder, and the swap would move it into the backup. Move it somewhere outside (and set GUARDED_STATE to the new place), then run guarded update again."
+  done
 
   stage="$(mktemp -d "$parent/.guarded-update.XXXXXX")" \
     || refuse "cannot create a folder next to $root (is $parent writable?)."
@@ -113,11 +108,8 @@ main() {
   echo "Looking for a checksum at $base/$name.sha256 ..."
   fetch "$base/$name.sha256" "$dl/sum" 4096 \
     || refuse "could not download the release's checksum file. A release with no checksum is refused, because the download could not be verified."
-  local expected="" w1 w2 extra   # one hash per matching line, newline-separated: exactly one 64-hex line is accepted
-  while read -r w1 w2 extra || [[ -n "$w1" ]]; do
-    [[ -z "$extra" && "${w2#\*}" == "$name" ]] && expected="$expected$(printf '%s' "$w1" | tr 'A-F' 'a-f')"$'\n'
-  done < <(tr -d '\r' < "$dl/sum")
-  expected="${expected%$'\n'}"
+  local expected   # lines "<hash>  <name>" (or " *<name>") for our file; exactly one 64-hex line is accepted
+  expected="$(tr -d '\r' < "$dl/sum" | awk -v n="$name" '{f=$2; sub(/^\*/, "", f)} NF==2 && f==n {print tolower($1)}')"
   [[ "$expected" =~ ^[0-9a-f]{64}$ ]] \
     || refuse "the release's checksum file must contain exactly one SHA-256 line for $name; refusing."
   echo "Downloading $base/$name ..."
@@ -146,7 +138,7 @@ main() {
   # the real contents of what was unpacked, bounded like the check above: a sparse file is tiny in the archive and huge here
   [[ "$(find "$new" -type f -exec cat {} + 2>/dev/null | head -c $((MAX_UNPACKED + 1)) | wc -c)" -le "$MAX_UNPACKED" ]] || refuse "the download unpacks to more than expected; refusing."
   for f in "${REQUIRED[@]}"; do [[ -f "$new/$f" ]] || refuse "the download does not look like guarded-opencode (missing $f)."; done
-  [[ "$(tr -d '[:space:]' < "$new/VERSION")" == "$ver" ]] || refuse "this release is inconsistent (its VERSION file does not say $ver)."
+  [[ "$(read_version "$new")" == "$ver" ]] || refuse "this release is inconsistent (its VERSION file does not say $ver)."
 
   local rel why changes="" count_changed=0
   while IFS= read -r f; do   # file names were checked above: no line breaks
@@ -169,6 +161,8 @@ main() {
     case "$answer" in [yY]|[yY][eE][sS]) ;; *) echo "Cancelled. Nothing was changed."; return 0 ;; esac
   fi
 
+  # the question may have sat open while something else (a second update) replaced this folder: do not install over, or back to, a different version
+  [[ "$(read_version)" == "$have" ]] || refuse "this folder changed while the question was open (another update?). Nothing was changed; run guarded update again."
   backup="$new/.update-backup/$(date +%Y%m%d-%H%M%S)-$$"   # the process id keeps two updates in the same second apart
   mkdir -p "$new/.update-backup"
   mv -- "$root" "$backup" || refuse "could not move $root out of the way."
@@ -179,10 +173,10 @@ main() {
   # older backups were inside the folder that was just moved: lift them up so they do not nest deeper at every update
   local old="$root/.update-backup/${backup##*/}"
   backup=""   # the old folder is now in its final place: cleanup() has nothing to keep
-  for f in "$old"/.update-backup/*; do [[ -e "$f" ]] && mv -n -- "$f" "$root/.update-backup/"; done || true
+  mv -n -- "$old"/.update-backup/* "$root/.update-backup/" 2>/dev/null || true
   rmdir "$old/.update-backup" 2>/dev/null || true
   echo "Updated to $ver ($count_changed file(s) new or different). Your previous folder is saved in $old"
-  echo "Next: run  guarded check"
+  printf 'Next: run  %q check\n' "$root/guarded"   # a full path: if you ran this from inside the old folder, your shell is now in the backup
 }
 
 main "$@"

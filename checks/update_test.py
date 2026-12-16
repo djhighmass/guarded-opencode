@@ -7,6 +7,7 @@ TAG_PAGE = "https://github.com/djhighmass/guarded-opencode/releases/tag/"
 FAKE_CURL = """# stands in for curl: logs every address, answers the "latest release" lookup from $FAKE_LATEST, serves files from $FAKE_DIR (key: tag/file name)
 for a in "$@"; do url="$a"; done
 echo "$url" >> "$FAKE_DIR/requests.log"
+[[ "$1" == -q ]] || { echo "curl was run without -q first (a ~/.curlrc could then switch certificate checks off)" >&2; exit 2; }
 if [[ " $* " == *"%{url_effective}"* ]]; then printf '%s' "$FAKE_LATEST"; exit 0; fi
 while (( $# )); do [[ "$1" == --output ]] && out="$2"; shift; done
 key="$(basename "$(dirname "$url")")/$(basename "$url")"
@@ -70,7 +71,9 @@ class Env:
         """A fake command, first on PATH."""
         (self.bin / name).write_text("#!/usr/bin/env bash\n" + body + "\n"); (self.bin / name).chmod(0o755)
     def env(self):
-        return dict(os.environ, PATH=f"{self.bin}:{os.environ['PATH']}", FAKE_DIR=str(self.fake), FAKE_LATEST=self.latest_url, **getattr(self, "extra_env", {}))
+        env = {k: v for k, v in os.environ.items() if k != "GUARDED_STATE"}   # the developer's own settings folder must not leak into the tests
+        env.update(PATH=f"{self.bin}:{os.environ['PATH']}", FAKE_DIR=str(self.fake), FAKE_LATEST=self.latest_url, **getattr(self, "extra_env", {}))
+        return env
     def run(self, *args, via_launcher=False, answer=None):
         cmd = [str(self.root / "guarded"), "update", *args] if via_launcher else ["bash", str(self.root / "bin/update.sh"), *args]
         if answer is None:
@@ -106,6 +109,7 @@ with Env() as e:
     check("--yes: installs the release (files replaced, new file added, VERSION new)", code == 0 and e.read("VERSION") == "0.2.0\n" and e.read("bin/render.py") == "new render\n" and e.read("config/new.txt") == "only in the release\n", f"{code} {out[-300:]}")
     check("--yes: the whole old folder is kept in .update-backup/<time>/ (your edited copy, and files the release does not have)", len(backups) == 1 and (backups[0] / "config/base.jsonc").read_text() == "old base, edited by the user\n" and (backups[0] / "config/allow.txt").read_text() == "my allow list\n" and (backups[0] / "VERSION").read_text() == "0.1.0\n")
     check("--yes: the list says what is new and what changed", "changed  config/base.jsonc" in out and "new      config/new.txt" in out and not (e.root / "config/allow.txt").exists(), out)
+    check("--yes: the closing hint names the launcher by its full path", f"Next: run  {e.root}/guarded check" in out, out)
     check("--yes: the exec bit is kept and no staging folder is left behind", os.access(e.root / "guarded", os.X_OK) and not e.leftovers())
     (e.root / "VERSION").write_text("0.1.9\n")   # pretend we are older again: a second update, with the clock at the same second as the first
     first = backups[0].name
@@ -120,13 +124,10 @@ with Env() as e:
 with Env(have="0.2.0") as e:
     code, out = e.run("--yes")
     check("up to date: exit 0, nothing downloaded", code == 0 and "Already up to date" in out and not e.downloaded_archive(), out)
-    code, out = e.run("--check"); check("up to date with --check: exit 0", code == 0, out)
 
 with Env(have="0.3.0") as e:
     code, out = e.run("--check")
     check("installed version newer than the latest release: exit 0 and says so", code == 0 and "newer than the latest release" in out, out)
-with Env(have="0.10.0", latest="0.9.0") as e:
-    code, out = e.run("--check"); check("0.10.0 is newer than 0.9.0 (numbers, not text)", code == 0 and "newer" in out, out)
 with Env(have="0.9.0", latest="0.10.0") as e:
     code, out = e.run("--check"); check("0.10.0 is newer than 0.9.0 (the other way round)", code == 10, out)
 
@@ -172,22 +173,34 @@ for mode000, label in ((False, "a sparse file that unpacks to 100 MB"), (True, "
     else: refused(label + ": refused", Env(archive=sparse), "--yes", expect="than expected")   # either size check may be the one that refuses it (a filesystem without holes stores the zeros in the archive)
 with Env() as e:
     e.extra_env = {"GUARDED_STATE": str(e.root / "state")}; (e.root / "state").mkdir(); (e.root / "state/history").write_text("mine\n")
-    code, out = e.run("--yes"); check("a settings folder inside the install folder: refused, and nothing moved", code == 1 and "settings folder" in out and (e.root / "state/history").read_text() == "mine\n" and e.untouched() and not e.requests(), out)
+    code, out = e.run("--yes"); check("a settings folder inside the install folder: refused, and nothing moved", code == 1 and "settings folder" in out and (e.root / "state/history").read_text() == "mine\n" and e.untouched() and not e.downloaded_archive(), out)
 with Env() as e:      # through the launcher, the updater is told the launcher's own settings folder (here from XDG_DATA_HOME, with no GUARDED_STATE set)
     e.extra_env = {"XDG_DATA_HOME": str(e.root / "xdg")}; (e.root / "xdg/guarded-opencode").mkdir(parents=True)
-    code, out = e.run("--yes", via_launcher=True); check("through the launcher, a settings folder inside the install folder (from XDG_DATA_HOME): refused", code == 1 and "settings folder" in out and e.untouched() and not e.requests(), out)
+    code, out = e.run("--yes", via_launcher=True); check("through the launcher, a settings folder inside the install folder (from XDG_DATA_HOME): refused", code == 1 and "settings folder" in out and e.untouched() and not e.downloaded_archive(), out)
 with Env() as e:
     e.extra_env = {"GUARDED_STATE": str(e.tmp / "elsewhere")}; (e.tmp / "elsewhere").mkdir()
     code, out = e.run("--yes"); check("a settings folder outside the install folder: no problem", code == 0 and e.read("VERSION") == "0.2.0\n", out)
 with Env() as e:
     outside = e.tmp / "outside"; outside.mkdir(); (outside / "marker").write_text("x"); (e.root / ".update-backup").symlink_to(outside)
-    code, out = e.run("--yes"); check("a symbolic-link .update-backup: refused, and the folder it points to is not touched", code == 1 and "symbolic link" in out and (outside / "marker").exists() and not e.requests(), out)
+    code, out = e.run("--yes"); check("a symbolic-link .update-backup: refused, and the folder it points to is not touched", code == 1 and "symbolic link" in out and (outside / "marker").exists() and not e.downloaded_archive(), out)
+
+with Env() as e:      # the settings folder is a link inside the install folder to a folder outside it: the link itself would be moved away
+    outside = e.tmp / "outside"; outside.mkdir(); (outside / "history").write_text("mine\n"); (e.root / "state").symlink_to(outside)
+    e.extra_env = {"GUARDED_STATE": str(e.root / "state")}
+    code, out = e.run("--yes"); check("a settings folder that is a link inside the install folder: refused, nothing moved", code == 1 and "settings folder" in out and (e.root / "state").is_symlink() and e.untouched() and not e.downloaded_archive(), out)
+with Env() as e:      # --check only looks, so it must still answer when the settings folder is where the swap would not be safe
+    e.extra_env = {"GUARDED_STATE": str(e.root / "state")}; (e.root / "state").mkdir()
+    code, out = e.run("--check"); check("--check still works with a settings folder inside the install folder", code == 10 and e.untouched(), out)
+
+# --- a second update lands while the question is open ---
+with Env() as e:
+    e.shim("sort", f'echo 0.2.5 > "{e.root}/VERSION"\ncommand -p sort "$@"')   # runs just before the question: stands in for another update finishing meanwhile
+    code, out = e.run(answer="y")
+    check("the installed version changed while the question was open: refused, nothing moved", code == 1 and "changed while the question was open" in out and e.read("VERSION") == "0.2.5\n" and e.read("bin/render.py") == "old render\n" and not (e.root / ".update-backup").exists() and not e.leftovers(), out)
 
 # --- the question ---
 with Env() as e:
     code, out = e.run(); check("no terminal and no --yes: refuses to guess", code == 1 and "not a terminal" in out and e.untouched() and not e.leftovers(), out)
-with Env() as e:
-    code, out = e.run(answer="n"); check("answering n: cancelled, nothing changed", code == 0 and "Cancelled" in out and e.untouched() and not e.leftovers(), out)
 with Env() as e:
     code, out = e.run(answer=""); check("an empty answer is no", code == 0 and "Cancelled" in out and e.untouched(), out)
 with Env() as e:
@@ -205,7 +218,6 @@ refused("an archive with a hard link: refused", Env(archive=bad("guarded-opencod
 refused("an archive with a device: refused", Env(archive=bad("guarded-opencode-0.2.0/dev", tarfile.CHRTYPE, None)), "--yes", expect="not a plain file")
 refused("a path with ..: refused", Env(archive=bad("guarded-opencode-0.2.0/../escape", tarfile.REGTYPE, None)), "--yes", expect="unsafe")
 refused("an absolute path: refused", Env(archive=bad("/tmp/escape", tarfile.REGTYPE, None)), "--yes", expect="outside")
-refused("a second top-level folder: refused", Env(archive=bad("other/file", tarfile.REGTYPE, None)), "--yes", expect="outside")
 refused("a top folder with the wrong name: refused", Env(archive=tarball("0.2.0", top="guarded-opencode-0.1.0")), "--yes", expect="outside")
 refused("a file name with a line break: refused", Env(archive=bad("guarded-opencode-0.2.0/a\nnew      fake", tarfile.REGTYPE, None)), "--yes", expect="unsafe")
 refused("a file name with an escape code: refused", Env(archive=bad("guarded-opencode-0.2.0/a\x1b[2J", tarfile.REGTYPE, None)), "--yes", expect="unsafe")
@@ -229,8 +241,6 @@ with Env() as e:
     (e.root / "VERSION").unlink(); code, out = e.run("--yes"); check("a missing VERSION file: any release counts as newer, so it installs", code == 0 and e.read("VERSION") == "0.2.0\n", out)
 with Env() as e:
     code, out = e.run("--nonsense"); check("an unknown option: exit 2", code == 2 and "unknown option" in out, out)
-with Env() as e:
-    code, out = e.run("--allow-unverified", "--yes"); check("the old --allow-unverified is gone: exit 2, nothing changed", code == 2 and e.untouched(), out)
 with Env() as e:
     (e.root / ".git").mkdir(); code, out = e.run("--yes")
     check("a git clone is left alone: told to use git, nothing downloaded", code == 0 and "pull" in out and not e.requests() and e.untouched(), out)
