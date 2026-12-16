@@ -45,6 +45,7 @@ and includes what testing found: tools that never ask, a project file that switc
 | Linux or macOS (Windows: use WSL, untested) | the launcher is a bash script | `bash --version` |
 | **OpenCode 2** (tested 2.4.5 and 2.5.0) | the agent. These rules are written for version 2 and may not work on 1.x | `opencode --version` |
 | `python3` | renders the config and runs the self-test | `python3 --version` |
+| `curl`, `tar`, `gzip`, `sha256sum` (macOS: `shasum`) | only for `guarded update` | `curl --version` |
 | Optional: Node 24.15 or newer | only for the context-mode plugin | `node --version` |
 | Optional: bubblewrap (Linux), `git`, a Nerd Font | only for `--sandbox` (macOS has its own sandbox) | `bwrap --version`, `git --version` |
 | Optional: Ollama | only for local models | `ollama --version` |
@@ -177,12 +178,12 @@ Nothing is written into your project folders by this tool.
 ## Update and uninstall
 - **Update OpenCode** the way its documentation says, then run `guarded check` again.
 - **Update this tool.** If you installed with `git clone` (as under "Get it"), run `git pull --ff-only` in the folder (with `main` checked out): that follows the `main` branch, not releases, and `guarded update` just tells you so.
-  If you have a plain copy without git (for example your friend downloaded the files), use `guarded update`. It looks up the latest tagged release (like `v0.2.0`; it never follows the `main` branch), downloads it, lists every file that is
-  new or different, and asks before it writes anything (`guarded update --check` only lists, and exits with status 10 if an update is available and 0 if you are up to date (a git clone is not checked: it exits 0); any other status is an error; `--yes` skips the question). It never deletes files, and the updater itself never runs what it downloaded. But the next time you start `guarded` it runs those files, and so does `guarded check`, so
+  If you have a plain copy without git (for example your friend downloaded the files), use `guarded update`. It looks up the latest tagged release (like `v0.2.0`; it never follows the `main` branch), downloads it and its SHA-256 checksum, lists every file that is
+  new or different, and asks before it changes anything (`guarded update --check` only looks, and exits with status 10 if a newer release exists and 0 if you are up to date (a git clone is not checked: it exits 0); any other status is an error; `--yes` skips the question). It unpacks the release next to this folder and swaps it in, so it needs to be able to write beside this folder. It never deletes anything, and the updater itself never runs what it downloaded. But the next time you start `guarded` it runs those files, and so does `guarded check`, so
   `guarded check` cannot catch a bad release (still run it: it catches honest mistakes). If you installed with `git clone`, it tells you to use `git pull` instead.
-  **If you edited a file inside this folder** (for example `config/allow.txt` or `config/base.jsonc`), the update replaces it with the release's version. It first saves your copy
-  in `.update-backup/<date-time>/` in this folder, so you can restore it or re-apply your edit. Your history, sign-ins, saved settings and plugins live outside this folder and are not touched.
-  Releases are not signed. When a release publishes a SHA-256 checksum, `guarded update` checks the download against it (it says when there is none); that only catches a damaged or swapped download, not a malicious publisher. The protection is https, that checksum, the list it shows you, and your trust in whoever can publish releases of this repository, as when you first downloaded it.
+  **If you edited a file inside this folder** (for example `config/allow.txt` or `config/base.jsonc`), the update replaces it with the release's version. Your whole old folder is kept
+  in `.update-backup/<date-time>/` inside the new one, so you can restore your edit, or any file of yours the release does not contain. Your history, sign-ins, saved settings and plugins live outside this folder and are not touched.
+  Releases are not signed. `guarded update` checks the download against the SHA-256 checksum published with the release (a release without one is refused); that only catches a damaged or swapped download, not a malicious publisher. The protection is https, that checksum, the list it shows you, and your trust in whoever can publish releases of this repository, as when you first downloaded it.
 - **Uninstall:** `guarded uninstall` (removes the link), `guarded reset --all` (removes history and downloaded plugins), then delete this folder. It changed nothing else.
   (OpenCode, Ollama and bubblewrap are yours to remove separately.)
 
@@ -206,7 +207,7 @@ Nothing is written into your project folders by this tool.
 |---|---|
 | `guarded` | the launcher |
 | `VERSION` | the release number, used by `guarded update` (must match the release tag) |
-| `bin/` | helpers: `render.py` (builds the settings), `plugin.py` (pinned plugin installer), `sandbox_check.py` (sandbox self-test), `update.py` (`guarded update`) |
+| `bin/` | helpers: `render.py` (builds the settings), `plugin.py` (pinned plugin installer), `sandbox_check.py` (sandbox self-test), `update.sh` (`guarded update`), `update.py` (a short placeholder, only so that 0.1.x installs can update to this release; to be deleted) |
 | `config/base.jsonc` | the guard rules (edit here, never the generated copy) |
 | `config/AGENTS.md` | the short instructions the agent always sees |
 | `config/models.tsv` | model names and each provider's stated data terms |
