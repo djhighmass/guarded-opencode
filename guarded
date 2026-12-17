@@ -4,8 +4,8 @@ set -euo pipefail
 SELF="$(python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "${BASH_SOURCE[0]}")"
 G="$(dirname "$SELF")"
 PROJECT="$(pwd -P)" || { echo "guarded: cannot read the current folder (was it deleted?)" >&2; exit 1; }   # the folder you ran it from, links resolved (OpenCode runs in the real one)
-REAL_HOME="$HOME"; HOME_P="$HOME"; [[ $HOME == /* ]] && { HOME_P="$(cd -- "$HOME" 2>/dev/null && pwd -P)" || HOME_P="$HOME"; }   # HOME_P: HOME with links resolved, to compare with PROJECT
-STATE="${GUARDED_STATE:-${XDG_DATA_HOME:-$HOME/.local/share}/guarded-opencode}"
+REAL_HOME="${HOME-}"; HOME_P="$REAL_HOME"; [[ $REAL_HOME == /* ]] && { HOME_P="$(cd -- "$REAL_HOME" 2>/dev/null && pwd -P)" || HOME_P="$REAL_HOME"; }   # HOME_P: HOME with links resolved, to compare with PROJECT
+STATE="${GUARDED_STATE:-${XDG_DATA_HOME:-$REAL_HOME/.local/share}/guarded-opencode}"
 CFGFILE="$STATE/config/opencode/opencode.jsonc"
 INLINE="$STATE/config/inline.json"
 die() { echo "guarded: $*" >&2; exit 1; }
@@ -58,6 +58,7 @@ case "${1:-}" in
   start|install|uninstall|update|models|check|plugin|resume|config|oc|where|reset|help|-h|--help) cmd="$1"; shift ;;
 esac
 [[ "$cmd" == -h || "$cmd" == --help ]] && cmd=help
+[[ -n "$REAL_HOME" || "$cmd" == help ]] || die "HOME is not set (it names your home folder). Set it, e.g.  HOME=/home/you guarded ..."
 [[ "$cmd" == update ]] && GUARDED_STATE="$STATE" exec bash "$G/bin/update.sh" "$@"   # before the option loop: update and plugin have their own options
 [[ "$cmd" == plugin ]] && GUARDED_PLUGIN_DEST="$STATE/plugins" exec python3 -I "$G/bin/plugin.py" "$@"
 MODEL_ARG="deepseek"; LOCAL=""; CTX=65536; WEB=(); PLUGINS=(); PROV=(); REST=(); NOPLUG=0; SANDBOX=0; TRUSTCFG=0; ANYDIR=0; ALL=0; AUTO=0
