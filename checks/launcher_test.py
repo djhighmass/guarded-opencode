@@ -73,9 +73,9 @@ code, out = start(linked)
 check("refused: .opencode that is a link", code != 0 and refused(out), out)
 code, out = start(lambda h, p: (p.parent / "opencode.json").write_text("{}"), nested=True, via_link=True)
 check("refused: settings in a parent of the real folder, when started through a link", code != 0 and refused(out), out)
-def run_in(cwd, home, args=()):
+def run_in(cwd, home, args=(), exe=LAUNCHER):
     env = {"PATH": os.environ["PATH"], "HOME": str(home), "GUARDED_STATE": str(cwd / "state")}
-    r = subprocess.run([str(LAUNCHER), *args], cwd=cwd, env=env, capture_output=True, text=True, timeout=60)
+    r = subprocess.run([str(exe), *args], cwd=cwd, env=env, capture_output=True, text=True, timeout=60)
     return r.returncode, r.stdout + r.stderr
 def from_home_through_link():
     base = tmp()
@@ -137,6 +137,22 @@ r = nohome("help")
 check("help works with HOME unset", r.returncode == 0 and "guarded [options]" in r.stdout, r.stderr)
 r = nohome("where")
 check("other commands with HOME unset say so, not 'unbound variable'", r.returncode != 0 and "HOME is not set" in r.stderr and "unbound" not in r.stderr, r.stderr)
+
+# --- install / uninstall: the link in ~/.local/bin, found even when `guarded` is run through another link
+home = tmp(); link = home / ".local" / "bin" / "guarded"
+(home / "via").symlink_to(LAUNCHER)
+code, out = run_in(home, home, ("install",), exe=home / "via")
+check("install links ~/.local/bin/guarded to the real launcher, even through another link", code == 0 and link.resolve() == LAUNCHER.resolve(), out)
+code, out = run_in(home, home, ("install",), exe=link)
+check("install again, through that link, is accepted", code == 0, out)
+code, out = run_in(home, home, ("uninstall",))
+check("uninstall removes the link", code == 0 and not link.is_symlink(), out)
+link.write_text("not ours")
+code, out = run_in(home, home, ("install",))
+check("install refuses another file named guarded", code != 0 and "not this tool" in out and link.read_text() == "not ours", out)
+link.unlink(); link.symlink_to("/bin/ls")
+code, out = run_in(home, home, ("uninstall",))
+check("uninstall leaves a link that points elsewhere", code == 0 and link.is_symlink(), out)
 
 print("\nPASS: all launcher tests passed." if not failed else "\nFAIL: " + ", ".join(failed))
 sys.exit(1 if failed else 0)

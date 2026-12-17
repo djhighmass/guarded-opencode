@@ -42,7 +42,7 @@ and includes what testing found: tools that never ask, a project file that switc
 
 | You need | Why | Check |
 |---|---|---|
-| Linux or macOS (Windows: use WSL, untested) | the launcher is a bash script | `bash --version` |
+| Linux or macOS 12.3 or newer (Windows: use WSL, untested) | the launcher is a bash script | `bash --version` |
 | **OpenCode 2** (tested 2.4.5 and 2.5.0) | the agent. These rules are written for version 2 and may not work on 1.x | `opencode --version` |
 | `python3` | renders the config and runs the self-test | `python3 --version` |
 | `curl`, `tar`, `gzip`, `sha256sum` (macOS: `shasum`) | only for `guarded update` | `curl --version` |
