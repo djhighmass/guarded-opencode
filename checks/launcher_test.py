@@ -131,5 +131,12 @@ check("resume in a folder with its own settings is refused like start", code != 
 help_line = next(l for l in subprocess.run([str(LAUNCHER), "help"], capture_output=True, text=True, timeout=60).stdout.splitlines() if l.startswith("guarded resume"))
 check("the help line for resume does not promise this folder only (OpenCode remembers ctrl+a)", "unless" in help_line, help_line)
 
+# --- HOME unset (a bare `env -i`, some containers): help still works, anything else says what is wrong
+nohome = lambda *a: subprocess.run([str(LAUNCHER), *a], env={"PATH": os.environ["PATH"]}, capture_output=True, text=True, timeout=60)
+r = nohome("help")
+check("help works with HOME unset", r.returncode == 0 and "guarded [options]" in r.stdout, r.stderr)
+r = nohome("where")
+check("other commands with HOME unset say so, not 'unbound variable'", r.returncode != 0 and "HOME is not set" in r.stderr and "unbound" not in r.stderr, r.stderr)
+
 print("\nPASS: all launcher tests passed." if not failed else "\nFAIL: " + ", ".join(failed))
 sys.exit(1 if failed else 0)
