@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # guarded: run OpenCode in the CURRENT folder with approvals on, a clean environment and a model you choose. Run: guarded help
 set -euo pipefail
-SELF="$(python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "${BASH_SOURCE[0]}")"
+SELF="$(readlink -f -- "${BASH_SOURCE[0]}")"
 G="$(dirname "$SELF")"
 PROJECT="$(pwd -P)" || { echo "guarded: cannot read the current folder (was it deleted?)" >&2; exit 1; }   # the folder you ran it from, links resolved (OpenCode runs in the real one)
 REAL_HOME="${HOME-}"; HOME_P="$REAL_HOME"; [[ $REAL_HOME == /* ]] && { HOME_P="$(cd -- "$REAL_HOME" 2>/dev/null && pwd -P)" || HOME_P="$REAL_HOME"; }   # HOME_P: HOME with links resolved, to compare with PROJECT
@@ -242,7 +242,7 @@ PYEOF
   install)
     dest="$HOME/.local/bin"; target="$dest/guarded"
     if [[ -e "$target" || -L "$target" ]]; then
-      [[ "$(python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "$target")" == "$SELF" ]] || die "$target already exists and is not this tool; not touching it."
+      [[ "$(readlink -f -- "$target")" == "$SELF" ]] || die "$target already exists and is not this tool; not touching it."
     fi
     mkdir -p "$dest"; ln -sf "$SELF" "$target"
     echo "Created the link $target -> $SELF (nothing else changed; remove it with: guarded uninstall)."
@@ -251,7 +251,7 @@ PYEOF
     esac ;;
   uninstall)
     target="$HOME/.local/bin/guarded"
-    if [[ -L "$target" && "$(python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "$target")" == "$SELF" ]]; then rm -f "$target"; echo "Removed $target."
+    if [[ -L "$target" && "$(readlink -f -- "$target")" == "$SELF" ]]; then rm -f "$target"; echo "Removed $target."
     else echo "No link to this tool at $target; nothing to remove."; fi ;;
   where)
     echo "project folder (where you ran it): $PROJECT"; echo "settings, history, sign-ins: $STATE"; echo "tool folder: $G" ;;
