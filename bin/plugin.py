@@ -63,6 +63,8 @@ def main(argv=None):
         sys.exit("plugin: tarball URL must be on registry.npmjs.org")
     if kind == "git" and not re.fullmatch(r"https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\.git", tarball):
         sys.exit("plugin: git source must be an https://github.com/<owner>/<repo>.git URL")
+    if kind == "git" and not re.fullmatch(r"[0-9a-f]{40}", version):
+        sys.exit("plugin: a git plugin must be pinned to a full 40-character commit hash (lower case), not a branch or a short hash")
 
 
     def install_git():
@@ -130,7 +132,7 @@ def main(argv=None):
             target = (dest / m.name).resolve()
             if not str(target).startswith(str(dest.resolve()) + "/") or m.issym() or m.islnk() or m.isdev():
                 sys.exit(f"plugin: refusing unsafe archive member {m.name!r}")
-        t.extractall(dest)
+        t.extractall(dest, filter="data") if hasattr(tarfile, "data_filter") else t.extractall(dest)   # "data": no setuid or special files (older Pythons without it keep the checks above)
     print(f"verified and extracted to {dest}/package. ./guarded start will load it automatically (use --no-plugins to skip).")
 
 
