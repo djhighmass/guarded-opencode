@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests for `guarded plugin`: plugin.py parses its own arguments, and the launcher only passes them on. Needs no network.
 Run:  python3 -I checks/plugin_test.py"""
-import contextlib, importlib.util, io, os, pathlib, shutil, subprocess, sys, tempfile
+import base64, contextlib, hashlib, importlib.util, io, json, os, pathlib, shutil, subprocess, sys, tarfile, tempfile
 from unittest import mock
 
 HERE = pathlib.Path(__file__).resolve().parent.parent
@@ -88,6 +88,44 @@ shutil.rmtree(root, ignore_errors=True)
 for argv, code_want in ((["-h"], 0), (["context-mode", "--table", "/x"], 2)):
     r = subprocess.run([sys.executable, "-I", str(HERE / "bin" / "plugin.py"), *argv], capture_output=True, text=True, timeout=60)
     check(f"the real plugin.py under python -I: {' '.join(argv)} exits {code_want}", r.returncode == code_want, (r.returncode, r.stderr[-150:]))
+
+# --- what main() does with a pinned row: a copy of plugin.py next to its own config/plugins.tsv, `get` stubbed (no network)
+def run_row(row, argv, answers):
+    """Run main() on a one-row table. `answers` maps a URL part to the bytes `get` returns for it. Returns (exit message or None, {installed file: mode})."""
+    t = pathlib.Path(tempfile.mkdtemp()).resolve()
+    (t / "bin").mkdir(); (t / "config").mkdir(); (t / "plugins").mkdir()
+    shutil.copy(HERE / "bin" / "plugin.py", t / "bin" / "plugin.py")
+    (t / "config" / "plugins.tsv").write_text("\t".join(row) + "\n")
+    sp = importlib.util.spec_from_file_location("plugin_copy", t / "bin" / "plugin.py")
+    mod = importlib.util.module_from_spec(sp); sp.loader.exec_module(mod)
+    mod.get = lambda url: next(v for k, v in answers.items() if k in url)
+    with mock.patch.dict(os.environ, {"GUARDED_PLUGIN_DEST": str(t / "plugins")}), contextlib.redirect_stdout(io.StringIO()):
+        try:
+            mod.main(argv); msg = None
+        except SystemExit as e:
+            msg = str(e.code)
+    modes = {str(f.relative_to(t / "plugins")): f.stat().st_mode for f in (t / "plugins").rglob("*") if f.is_file()}
+    shutil.rmtree(t, ignore_errors=True)
+    return msg, modes
+
+GH = {"api.github.com": json.dumps({"license": {"spdx_id": "MIT"}}).encode()}
+SHA = "5bb76f4f92ce24cc96aa25635181d13ebe0c85f6"
+for pin, ok in ((SHA, True), ("5bb76f4", False), ("main", False), (SHA.upper(), False)):
+    with mock.patch.object(shutil, "which", return_value="/usr/bin/git"):      # the pin check must not depend on git being installed here
+        msg, _ = run_row(("p", pin, pin, "https://github.com/o/r.git", "MIT", "", "git"), ["p", "--check"], GH)
+    check(f"git pin {pin[:12]!r}: {'accepted' if ok else 'refused before any network call'}", (msg is None or msg == "0") == ok and (ok or "40-character" in str(msg)), msg)
+
+buf = io.BytesIO()
+with tarfile.open(fileobj=buf, mode="w:gz") as t:
+    info = tarfile.TarInfo("package/run.js"); info.mode = 0o4755; info.size = 2
+    t.addfile(info, io.BytesIO(b"x\n"))
+gz = buf.getvalue()
+integrity = "sha512-" + base64.b64encode(hashlib.sha512(gz).digest()).decode()
+meta = json.dumps({"dist": {"integrity": integrity}, "license": "MIT"}).encode()
+msg, modes = run_row(("p", "1.0.0", integrity, "https://registry.npmjs.org/p/-/p-1.0.0.tgz", "MIT", ""), ["p", "--yes"], {"-/p-1.0.0.tgz": gz, "registry.npmjs.org/p/1.0.0": meta})
+mode = modes.get("p/package/run.js", -1)
+check("an npm plugin installs", msg is None and mode != -1, msg)
+check("... and its files lose the setuid bit (Pythons without tarfile.data_filter keep the old behaviour)", not hasattr(tarfile, "data_filter") or not mode & 0o4000, oct(mode))
 
 print("\nPASS: all plugin tests passed." if not failed else "\nFAIL: " + ", ".join(failed))
 sys.exit(1 if failed else 0)
