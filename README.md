@@ -199,7 +199,7 @@ Nothing is written into your project folders by this tool.
 | `provider ... is not allowed yet` | add `--allow-provider <id>` and sign in with `/connect` |
 | "Model is unavailable" | free models come and go; try another name from `guarded models` |
 | A local model times out | the first reply on a CPU can take several minutes; the timeouts are already lengthened |
-| `guarded check` fails | a tool ran without asking. Do not use the tool until you know why; open an issue with the output |
+| `guarded check` fails | a tool ran without asking. A new OpenCode version is the usual cause (the output shows your version). Do not use the tool until you know why; open an issue with the output |
 | `--sandbox` refuses to start | it needs a working bubblewrap: install it, or on Ubuntu 24.04 and later see the AppArmor note in the `opencode-sandbox-mode` README. Also run `guarded plugin sandbox-mode` once |
 
 ## What is in the folder
