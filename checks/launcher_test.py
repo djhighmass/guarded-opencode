@@ -162,9 +162,12 @@ for f in ("guarded", "bin/render.py"):
 (root / "checks" / "tool_audit.py").write_text("print('  some_tool  RAN WITHOUT ASKING')\n")
 (root / "checks" / "tool_audit_calls.json").write_text("[]")
 oc = root / "fake-opencode"; oc.write_text('#!/bin/sh\necho "opencode v2.9.9"\n'); oc.chmod(0o755)
-r = subprocess.run([str(root / "guarded"), "check"], cwd=root, env={"PATH": os.environ["PATH"], "HOME": str(root), "GUARDED_STATE": str(root / "state"), "OPENCODE_BIN": str(oc)}, capture_output=True, text=True, timeout=60)
+run_check = lambda: subprocess.run([str(root / "guarded"), "check"], cwd=root, env={"PATH": os.environ["PATH"], "HOME": str(root), "GUARDED_STATE": str(root / "state"), "OPENCODE_BIN": str(oc)}, capture_output=True, text=True, timeout=60)
+r = run_check()
 check("guarded check fails when a tool ran without asking, shows the OpenCode version and says a new version is the usual cause",
       r.returncode == 1 and "FAIL: these tools ran without asking: some_tool" in r.stdout and "v2.9.9" in r.stdout and "new OpenCode version" in r.stdout, r.stdout[-300:] + r.stderr[-200:])
+oc.write_text("#!/bin/sh\n"); r = run_check()
+check("... and says 'unknown' when OpenCode prints no version", r.returncode == 1 and "Your OpenCode is: unknown." in r.stdout, r.stdout[-300:])
 
 print("\nPASS: all launcher tests passed." if not failed else "\nFAIL: " + ", ".join(failed))
 sys.exit(1 if failed else 0)

@@ -203,7 +203,7 @@ case "$cmd" in
     if [[ $NOPLUG == 0 && -d "$STATE/plugins/context-mode/package" ]]; then PLUGINS+=(--plugin "$STATE/plugins/context-mode/package"); fi
     tmpcfg="$(mktemp)"; trap 'rm -f "$tmpcfg" "$tmpcfg.out" "$tmpcfg.out2" "$tmpcfg.out3"' EXIT
     python3 "$G/bin/render.py" --base "$G/config/base.jsonc" --out "$tmpcfg" --model "$MODEL" ${PROV[@]+"${PROV[@]}"} ${WEB[@]+"${WEB[@]}"} ${PLUGINS[@]+"${PLUGINS[@]}"} --allow-file "$G/config/allow.txt" ${DENY[@]+"${DENY[@]}"} --local-ctx "$CTX" >/dev/null
-    drift_fail() { echo; echo "FAIL: $1"; echo "Your OpenCode is: $("$oc" --version 2>/dev/null | head -n1). A new OpenCode version is the usual cause. Do not rely on these rules until you know why; open an issue with this output."; exit 1; }
+    drift_fail() { local v; v="$("$oc" --version 2>/dev/null | head -n1 || true)"; echo; echo "FAIL: $1"; echo "Your OpenCode is: ${v:-unknown}. A new OpenCode version is the usual cause. Do not rely on these rules until you know why; open an issue with this output."; exit 1; }
     echo "1. Does any tool run without asking?"
     AUDIT_INLINE=1 OPENCODE_BIN="$oc" python3 -I "$G/checks/tool_audit.py" "$tmpcfg" call "$G/checks/tool_audit_calls.json" | tee "$tmpcfg.out"
     ok='^(read|glob|grep|question|opencode_worktree_list|opencode_models|opencode_session_rename|opencode_list_mcp_resources|opencode_list_mcp_events|opencode_read_mcp_resource|opencode_session_interrupt)$'
