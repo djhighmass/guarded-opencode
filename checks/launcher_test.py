@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the launcher: the refusal to start in a folder with its own OpenCode settings, and `resume`. Needs no network and no OpenCode (a stand-in program is used).
 Run:  python3 -I checks/launcher_test.py"""
-import os, pathlib, subprocess, sys, tempfile
+import os, pathlib, shutil, subprocess, sys, tempfile
 
 LAUNCHER = pathlib.Path(__file__).resolve().parent.parent / "guarded"
 failed = []
@@ -153,6 +153,21 @@ check("install refuses another file named guarded", code != 0 and "not this tool
 link.unlink(); link.symlink_to("/bin/ls")
 code, out = run_in(home, home, ("uninstall",))
 check("uninstall leaves a link that points elsewhere", code == 0 and link.is_symlink(), out)
+
+# --- `guarded check` failing: it must say a new OpenCode is the usual cause, and which OpenCode this is (a stand-in audit that reports a tool running without asking, and a stand-in OpenCode)
+root = tmp()
+shutil.copytree(LAUNCHER.parent / "config", root / "config"); (root / "bin").mkdir(); (root / "checks").mkdir()
+for f in ("guarded", "bin/render.py"):
+    shutil.copy(LAUNCHER.parent / f, root / f)
+(root / "checks" / "tool_audit.py").write_text("print('  some_tool  RAN WITHOUT ASKING')\n")
+(root / "checks" / "tool_audit_calls.json").write_text("[]")
+oc = root / "fake-opencode"; oc.write_text('#!/bin/sh\necho "opencode v2.9.9"\n'); oc.chmod(0o755)
+run_check = lambda: subprocess.run([str(root / "guarded"), "check"], cwd=root, env={"PATH": os.environ["PATH"], "HOME": str(root), "GUARDED_STATE": str(root / "state"), "OPENCODE_BIN": str(oc)}, capture_output=True, text=True, timeout=60)
+r = run_check()
+check("guarded check fails when a tool ran without asking, shows the OpenCode version and says a new version is the usual cause",
+      r.returncode == 1 and "FAIL: these tools ran without asking: some_tool" in r.stdout and "v2.9.9" in r.stdout and "new OpenCode version" in r.stdout, r.stdout[-300:] + r.stderr[-200:])
+oc.write_text("#!/bin/sh\n"); r = run_check()
+check("... and says 'unknown' when OpenCode prints no version", r.returncode == 1 and "Your OpenCode is: unknown." in r.stdout, r.stdout[-300:])
 
 print("\nPASS: all launcher tests passed." if not failed else "\nFAIL: " + ", ".join(failed))
 sys.exit(1 if failed else 0)

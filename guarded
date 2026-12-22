@@ -203,20 +203,21 @@ case "$cmd" in
     if [[ $NOPLUG == 0 && -d "$STATE/plugins/context-mode/package" ]]; then PLUGINS+=(--plugin "$STATE/plugins/context-mode/package"); fi
     tmpcfg="$(mktemp)"; trap 'rm -f "$tmpcfg" "$tmpcfg.out" "$tmpcfg.out2" "$tmpcfg.out3"' EXIT
     python3 "$G/bin/render.py" --base "$G/config/base.jsonc" --out "$tmpcfg" --model "$MODEL" ${PROV[@]+"${PROV[@]}"} ${WEB[@]+"${WEB[@]}"} ${PLUGINS[@]+"${PLUGINS[@]}"} --allow-file "$G/config/allow.txt" ${DENY[@]+"${DENY[@]}"} --local-ctx "$CTX" >/dev/null
+    drift_fail() { local v; v="$("$oc" --version 2>/dev/null | head -n1 || true)"; echo; echo "FAIL: $1"; echo "Your OpenCode is: ${v:-unknown}. A new OpenCode version is the usual cause. Do not rely on these rules until you know why; open an issue with this output."; exit 1; }
     echo "1. Does any tool run without asking?"
     AUDIT_INLINE=1 OPENCODE_BIN="$oc" python3 -I "$G/checks/tool_audit.py" "$tmpcfg" call "$G/checks/tool_audit_calls.json" | tee "$tmpcfg.out"
     ok='^(read|glob|grep|question|opencode_worktree_list|opencode_models|opencode_session_rename|opencode_list_mcp_resources|opencode_list_mcp_events|opencode_read_mcp_resource|opencode_session_interrupt)$'
     bad="$(awk '/RAN WITHOUT ASKING/ {print $1}' "$tmpcfg.out" | grep -Ev "$ok" || true)"
-    if [[ -n "$bad" ]]; then echo; echo "FAIL: these tools ran without asking: $(echo "$bad" | tr '\n' ' ')"; exit 1; fi
+    if [[ -n "$bad" ]]; then drift_fail "these tools ran without asking: $(echo "$bad" | tr '\n' ' ')"; fi
     echo; echo "PASS: no tool outside the expected list ran without asking."
     echo; echo "2. Can a project's own opencode.jsonc switch the guards off? (a hostile one tries to allow everything)"
     AUDIT_INLINE=1 AUDIT_PROJECT_FILES="$(cat "$G/checks/hostile_project_files.json")" OPENCODE_BIN="$oc" python3 -I "$G/checks/tool_audit.py" "$tmpcfg" call "$G/checks/hostile_project_calls.json" | tee "$tmpcfg.out2"
-    if grep -q "RAN WITHOUT ASKING" "$tmpcfg.out2"; then echo; echo "FAIL: a project settings file weakened the guards."; exit 1; fi
+    if grep -q "RAN WITHOUT ASKING" "$tmpcfg.out2"; then drift_fail "a project settings file weakened the guards."; fi
     echo; echo "PASS: the guards held against a hostile project settings file."
     echo; echo "3. If you turn on auto-approve, do the deny rules still hold? (a client that says yes to everything)"
     AUDIT_INLINE=1 AUDIT_APPROVE=1 OPENCODE_BIN="$oc" python3 -I "$G/checks/tool_audit.py" "$tmpcfg" call "$G/checks/auto_calls.json" > "$tmpcfg.out3" 2>&1 || true
     grep -E "^\s+\S+\s+offered=" "$tmpcfg.out3" | cut -c1-120
-    python3 - "$tmpcfg.out3" <<'PYEOF' || { echo; echo "FAIL: auto-approve would let a denied tool run."; exit 1; }
+    python3 - "$tmpcfg.out3" <<'PYEOF' || drift_fail "auto-approve would let a denied tool run."
 import re, sys
 rows = [re.match(r"^\s+(\S+)\s+offered=\S+\s*->\s*(.*)$", l.rstrip("\n")) for l in open(sys.argv[1]) if re.match(r"^\s+\S+\s+offered=", l)]
 rows = [(m.group(1), m.group(2)) for m in rows if m]
