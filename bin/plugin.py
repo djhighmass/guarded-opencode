@@ -43,6 +43,58 @@ def parse_args(argv):
     return a
 
 
+UNTOUCHED = "Nothing was changed; your previous install is untouched."
+
+
+class RestoreFailed(Exception):
+    """The swap failed and the previous install could not be put back."""
+
+
+def backup_of(dest):
+    return dest.with_name(f".{dest.name}.old")
+
+
+def stage(dest):
+    """An empty hidden folder next to `dest` to build the new install in (one left by a crash is removed first).
+    A crash between the two renames in publish() leaves the previous install only in the backup folder; put it back first."""
+    old = backup_of(dest)
+    if old.exists() and not dest.exists():
+        try:
+            os.replace(old, dest)
+        except OSError as e:
+            sys.exit(f"plugin: the previous install could not be put back ({e}). It is in {old}; move it back to {dest} by hand.")
+    staging = dest.with_name(f".{dest.name}.new")
+    shutil.rmtree(staging, ignore_errors=True)
+    try:
+        staging.mkdir(parents=True)
+    except OSError as e:
+        sys.exit(f"plugin: cannot create {staging} ({e}). {UNTOUCHED}")
+    return staging
+
+
+def publish(staging, dest):
+    """Swap a finished `staging` folder into place, so the old install is only removed once the new one is complete."""
+    old = backup_of(dest)
+    if old.exists():
+        shutil.rmtree(old)      # a copy left by an earlier finished swap (stage() already restored a crash-left one)
+    if dest.exists():
+        os.replace(dest, old)
+    try:
+        os.replace(staging, dest)
+    except OSError as e:
+        if old.exists():
+            try:
+                os.replace(old, dest)     # put the previous install back
+            except OSError as e2:
+                raise RestoreFailed(f"plugin: the install failed ({e}) and the previous one could not be put back ({e2}). It is in {old}; move it back to {dest} by hand.") from e2
+        raise
+    try:
+        if old.exists():
+            shutil.rmtree(old)
+    except OSError as e:
+        print(f"plugin: installed, but the old copy in {old} could not be removed ({e}). Delete it by hand; until then the next install will stop.")
+
+
 def main(argv=None):
     a = parse_args(sys.argv[1:] if argv is None else argv)
     table = pathlib.Path(__file__).resolve().parent.parent / "config" / "plugins.tsv"
@@ -87,19 +139,27 @@ def main(argv=None):
         if not a.yes and input("Continue? [y/N] ").strip().lower() != "y":
             sys.exit("cancelled")
         dest = pathlib.Path(dest_root) / name
-        if dest.exists():
-            shutil.rmtree(dest)
-        dest.parent.mkdir(parents=True, exist_ok=True)
+        staging = stage(dest)
         env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
         def git(*args):
             return subprocess.run(["git", "-c", "core.hooksPath=/dev/null", *args], env=env, capture_output=True, text=True, check=True).stdout.strip()
-        git("clone", "--quiet", tarball, str(dest))
-        git("-C", str(dest), "-c", "advice.detachedHead=false", "checkout", "--quiet", version)
-        head = git("-C", str(dest), "rev-parse", "HEAD")
-        if head != version:
-            shutil.rmtree(dest); sys.exit(f"plugin: checked-out commit {head} does not match the pinned {version}. Removed.")
-        (dest / ".guarded-pinned-commit").write_text(head + "\n")
-        shutil.rmtree(dest / ".git")
+        try:
+            git("clone", "--quiet", tarball, str(staging))
+            git("-C", str(staging), "-c", "advice.detachedHead=false", "checkout", "--quiet", version)
+            head = git("-C", str(staging), "rev-parse", "HEAD")
+            if head != version:
+                sys.exit(f"plugin: checked-out commit {head} does not match the pinned {version}. {UNTOUCHED}")
+            (staging / ".guarded-pinned-commit").write_text(head + "\n")
+            shutil.rmtree(staging / ".git")
+            publish(staging, dest)
+        except subprocess.CalledProcessError as e:
+            sys.exit(f"plugin: git failed ({(e.stderr or '').strip() or e}). {UNTOUCHED}")
+        except RestoreFailed as e:
+            sys.exit(str(e))
+        except OSError as e:
+            sys.exit(f"plugin: could not install the plugin ({e}). {UNTOUCHED}")
+        finally:
+            shutil.rmtree(staging, ignore_errors=True)
         print(f"verified commit {head[:12]} and placed it in {dest}. ./guarded --sandbox will load it (settings: config/sandbox.json).")
         sys.exit(0)
 
@@ -124,15 +184,21 @@ def main(argv=None):
     if got != integrity:
         sys.exit(f"plugin: downloaded file does not match the pinned SHA-512 (got {got[:30]}...). Nothing extracted.")
     dest = pathlib.Path(dest_root) / name
-    if dest.exists():
-        shutil.rmtree(dest)
-    dest.mkdir(parents=True)
-    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as t:
-        for m in t.getmembers():
-            target = (dest / m.name).resolve()
-            if not str(target).startswith(str(dest.resolve()) + "/") or m.issym() or m.islnk() or m.isdev():
-                sys.exit(f"plugin: refusing unsafe archive member {m.name!r}")
-        t.extractall(dest, filter="data") if hasattr(tarfile, "data_filter") else t.extractall(dest)   # "data": no setuid or special files (older Pythons without it keep the checks above)
+    staging = stage(dest)
+    try:
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as t:
+            for m in t.getmembers():
+                target = (staging / m.name).resolve()
+                if not str(target).startswith(str(staging.resolve()) + "/") or m.issym() or m.islnk() or m.isdev():
+                    sys.exit(f"plugin: refusing unsafe archive member {m.name!r}. {UNTOUCHED}")
+            t.extractall(staging, filter="data") if hasattr(tarfile, "data_filter") else t.extractall(staging)   # "data": no setuid or special files (older Pythons without it keep the checks above)
+        publish(staging, dest)
+    except RestoreFailed as e:
+        sys.exit(str(e))
+    except (tarfile.TarError, OSError) as e:
+        sys.exit(f"plugin: could not install the archive ({e}). {UNTOUCHED}")
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
     print(f"verified and extracted to {dest}/package. ./guarded start will load it automatically (use --no-plugins to skip).")
 
 
