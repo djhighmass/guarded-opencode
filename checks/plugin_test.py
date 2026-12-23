@@ -90,6 +90,8 @@ for argv, code_want in ((["-h"], 0), (["context-mode", "--table", "/x"], 2)):
     check(f"the real plugin.py under python -I: {' '.join(argv)} exits {code_want}", r.returncode == code_want, (r.returncode, r.stderr[-150:]))
 
 # --- what main() does with a pinned row: a copy of plugin.py next to its own config/plugins.tsv, `get` stubbed (no network)
+last_out = ""
+
 def run_row(row, argv, answers, preseed=None):
     """Run main() on a one-row table. `answers` maps a URL part to the bytes `get` returns for it; `preseed` maps a path under plugins/ to the text of an already installed file. Returns (exit message or None, {path under plugins/: mode}); folders end in "/"."""
     t = pathlib.Path(tempfile.mkdtemp()).resolve()
@@ -101,13 +103,16 @@ def run_row(row, argv, answers, preseed=None):
     sp = importlib.util.spec_from_file_location("plugin_copy", t / "bin" / "plugin.py")
     mod = importlib.util.module_from_spec(sp); sp.loader.exec_module(mod)
     mod.get = lambda url: next(v for k, v in answers.items() if k in url)
-    with mock.patch.dict(os.environ, {"GUARDED_PLUGIN_DEST": str(t / "plugins")}), contextlib.redirect_stdout(io.StringIO()):
+    global last_out
+    out = io.StringIO()
+    with mock.patch.dict(os.environ, {"GUARDED_PLUGIN_DEST": str(t / "plugins")}), contextlib.redirect_stdout(out):
         try:
             mod.main(argv); msg = None
         except SystemExit as e:
             msg = str(e.code)
-        except Exception as e:      # a crash is a failed check, not a failed test run
-            msg = f"crashed: {e!r}"
+        except Exception as e:      # a crash fails the suite, whatever the test then asserts
+            check(f"no uncaught exception ({row[0]} {argv})", False, repr(e)); msg = f"crashed: {e!r}"
+    last_out = out.getvalue()
     modes = {str(f.relative_to(t / "plugins")) + ("" if f.is_file() else "/"): f.stat().st_mode for f in (t / "plugins").rglob("*")}
     shutil.rmtree(t, ignore_errors=True)
     return msg, modes
@@ -145,7 +150,9 @@ with tarfile.open(fileobj=buf, mode="w:gz") as t:
     t.addfile(info)
 evil = buf.getvalue()
 evil_int = "sha512-" + base64.b64encode(hashlib.sha512(evil).digest()).decode()
-msg, files = run_row(("p", "1.0.0", evil_int, NPM_ROW[3], "MIT", ""), ["p", "--yes"], {"-/p-1.0.0.tgz": evil, "registry.npmjs.org/p/1.0.0": json.dumps({"dist": {"integrity": evil_int}, "license": "MIT"}).encode()}, OLD)
+EVIL_ROW = ("p", "1.0.0", evil_int, NPM_ROW[3], "MIT", "")
+EVIL_ANSWERS = {"-/p-1.0.0.tgz": evil, "registry.npmjs.org/p/1.0.0": json.dumps({"dist": {"integrity": evil_int}, "license": "MIT"}).encode()}
+msg, files = run_row(EVIL_ROW, ["p", "--yes"], EVIL_ANSWERS, OLD)
 check("npm: an unsafe archive is refused and the previous install is untouched", "unsafe archive member" in str(msg) and untouched(files), (msg, sorted(files)))
 
 msg, files = run_row(NPM_ROW, ["p", "--yes"], npm_answers(gz), OLD)
@@ -174,6 +181,22 @@ check("npm: if the previous install cannot be put back, say where it is and do n
 with mock.patch.object(pathlib.Path, "mkdir", lambda self, *a, **k: (_ for _ in ()).throw(PermissionError("read-only")) if self.name == ".p.new" else real_mkdir(self, *a, **k)):
     msg, files = run_row(NPM_ROW, ["p", "--yes"], npm_answers(gz), OLD)
 check("npm: a staging folder that cannot be created gives a plain message and leaves the previous install untouched", "cannot create" in str(msg) and untouched(files), (msg, sorted(files)))
+
+msg, files = run_row(EVIL_ROW, ["p", "--yes"], EVIL_ANSWERS, {".p.old/package/index.js": "OLD"})
+check("npm: an install that fails before the swap restores a backup left by a crash", untouched(files), (msg, sorted(files)))
+with mock.patch.object(os, "replace", failing_replace(".p.old")):
+    msg, files = run_row(NPM_ROW, ["p", "--yes"], npm_answers(gz), {".p.old/package/index.js": "OLD"})
+check("npm: if that backup cannot be restored, say where it is and do not claim it is untouched", "by hand" in str(msg) and "untouched" not in str(msg) and ".p.old/package/index.js" in files, (msg, sorted(files)))
+msg, files = run_row(NPM_ROW, ["p", "--yes"], npm_answers(gz), {**OLD, ".p.old/stale.txt": "x"})
+check("npm: a stale backup next to a live install is cleared by the next install", msg is None and sorted(files) == ["p/", "p/package/", "p/package/run.js"], (msg, sorted(files)))
+real_rmtree = shutil.rmtree
+def stuck_backup(path, *a, **k):
+    if pathlib.Path(path).name == ".p.old":
+        raise OSError("busy")
+    return real_rmtree(path, *a, **k)
+with mock.patch.object(shutil, "rmtree", stuck_backup):
+    msg, files = run_row(NPM_ROW, ["p", "--yes"], npm_answers(gz), OLD)
+check("npm: a backup that cannot be removed after a good install is reported, not ignored", msg is None and "p/package/run.js" in files and ".p.old" in last_out and "by hand" in last_out, (msg, last_out))
 
 def fake_git(head, fail=False):
     """Stands in for git: clone makes a folder with a .git inside; rev-parse says `head`."""

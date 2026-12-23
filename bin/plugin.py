@@ -50,8 +50,19 @@ class RestoreFailed(Exception):
     """The swap failed and the previous install could not be put back."""
 
 
+def backup_of(dest):
+    return dest.with_name(f".{dest.name}.old")
+
+
 def stage(dest):
-    """An empty hidden folder next to `dest` to build the new install in (one left by a crash is removed first)."""
+    """An empty hidden folder next to `dest` to build the new install in (one left by a crash is removed first).
+    A crash between the two renames in publish() leaves the previous install only in the backup folder; put it back first."""
+    old = backup_of(dest)
+    if old.exists() and not dest.exists():
+        try:
+            os.replace(old, dest)
+        except OSError as e:
+            sys.exit(f"plugin: the previous install could not be put back ({e}). It is in {old}; move it back to {dest} by hand.")
     staging = dest.with_name(f".{dest.name}.new")
     shutil.rmtree(staging, ignore_errors=True)
     try:
@@ -62,14 +73,10 @@ def stage(dest):
 
 
 def publish(staging, dest):
-    """Swap a finished `staging` folder into place, so the old install is only removed once the new one is complete.
-    A crash between the two renames leaves `.<name>.old` as the only copy; the next install puts it back first."""
-    old = dest.with_name(f".{dest.name}.old")
+    """Swap a finished `staging` folder into place, so the old install is only removed once the new one is complete."""
+    old = backup_of(dest)
     if old.exists():
-        if dest.exists():
-            shutil.rmtree(old, ignore_errors=True)
-        else:
-            os.replace(old, dest)
+        shutil.rmtree(old)      # a copy left by an earlier finished swap (stage() already restored a crash-left one)
     if dest.exists():
         os.replace(dest, old)
     try:
@@ -81,7 +88,11 @@ def publish(staging, dest):
             except OSError as e2:
                 raise RestoreFailed(f"plugin: the install failed ({e}) and the previous one could not be put back ({e2}). It is in {old}; move it back to {dest} by hand.") from e2
         raise
-    shutil.rmtree(old, ignore_errors=True)
+    try:
+        if old.exists():
+            shutil.rmtree(old)
+    except OSError as e:
+        print(f"plugin: installed, but the old copy in {old} could not be removed ({e}). Delete it by hand; until then the next install will stop.")
 
 
 def main(argv=None):
