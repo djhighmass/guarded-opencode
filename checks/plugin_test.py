@@ -154,14 +154,26 @@ check("npm: a good install replaces the previous one and leaves nothing behind",
 msg, files = run_row(NPM_ROW, ["p", "--yes"], npm_answers(b"not the pinned archive"), OLD)
 check("npm: a download that fails the SHA-512 check leaves the previous install untouched", "SHA-512" in str(msg) and untouched(files), (msg, sorted(files)))
 
-real_replace = os.replace
-def failing_swap(src, dst, *a, **k):
-    if pathlib.Path(src).name == ".p.new":
-        raise OSError("disk full")
-    return real_replace(src, dst, *a, **k)
-with mock.patch.object(os, "replace", failing_swap):
+real_replace, real_mkdir = os.replace, pathlib.Path.mkdir
+def failing_replace(*names):
+    """os.replace that fails when moving a folder with one of these names (the swap steps)."""
+    def replace(src, dst, *a, **k):
+        if pathlib.Path(src).name in names:
+            raise OSError("disk full")
+        return real_replace(src, dst, *a, **k)
+    return replace
+with mock.patch.object(os, "replace", failing_replace(".p.new")):
     msg, files = run_row(NPM_ROW, ["p", "--yes"], npm_answers(gz), OLD)
 check("npm: a swap that fails half way puts the previous install back", "untouched" in str(msg) and untouched(files), (msg, sorted(files)))
+with mock.patch.object(os, "replace", failing_replace(".p.new")):
+    msg, files = run_row(NPM_ROW, ["p", "--yes"], npm_answers(gz), {".p.old/package/index.js": "OLD"})
+check("npm: a retry after a crash between the renames restores the only copy first", untouched(files), (msg, sorted(files)))
+with mock.patch.object(os, "replace", failing_replace(".p.new", ".p.old")):
+    msg, files = run_row(NPM_ROW, ["p", "--yes"], npm_answers(gz), OLD)
+check("npm: if the previous install cannot be put back, say where it is and do not claim it is untouched", "by hand" in str(msg) and "untouched" not in str(msg) and ".p.old/package/index.js" in files, (msg, sorted(files)))
+with mock.patch.object(pathlib.Path, "mkdir", lambda self, *a, **k: (_ for _ in ()).throw(PermissionError("read-only")) if self.name == ".p.new" else real_mkdir(self, *a, **k)):
+    msg, files = run_row(NPM_ROW, ["p", "--yes"], npm_answers(gz), OLD)
+check("npm: a staging folder that cannot be created gives a plain message and leaves the previous install untouched", "cannot create" in str(msg) and untouched(files), (msg, sorted(files)))
 
 def fake_git(head, fail=False):
     """Stands in for git: clone makes a folder with a .git inside; rev-parse says `head`."""
@@ -186,6 +198,9 @@ msg, files = git_install("0" * 40, fail=True)
 check("git: a failed clone gives a plain message and leaves the previous install untouched", "plugin:" in str(msg) and "untouched" in str(msg) and git_untouched(files), (msg, sorted(files)))
 msg, files = git_install("0" * 40)
 check("git: a checkout that is not the pinned commit is refused and the previous install is untouched", "does not match" in str(msg) and git_untouched(files), (msg, sorted(files)))
+with mock.patch.object(os, "replace", failing_replace(".p.new")):
+    msg, files = git_install(SHA)
+check("git: a filesystem error while publishing gives a plain message and leaves the previous install untouched", "untouched" in str(msg) and git_untouched(files), (msg, sorted(files)))
 msg, files = git_install(SHA)
 check("git: a good install replaces the previous one, drops .git and records the commit", msg in (None, "0") and sorted(files) == ["p/", "p/.guarded-pinned-commit", "p/new.txt"], (msg, sorted(files)))
 

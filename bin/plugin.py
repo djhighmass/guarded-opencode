@@ -46,26 +46,40 @@ def parse_args(argv):
 UNTOUCHED = "Nothing was changed; your previous install is untouched."
 
 
+class RestoreFailed(Exception):
+    """The swap failed and the previous install could not be put back."""
+
+
 def stage(dest):
     """An empty hidden folder next to `dest` to build the new install in (one left by a crash is removed first)."""
     staging = dest.with_name(f".{dest.name}.new")
     shutil.rmtree(staging, ignore_errors=True)
-    staging.mkdir(parents=True)
+    try:
+        staging.mkdir(parents=True)
+    except OSError as e:
+        sys.exit(f"plugin: cannot create {staging} ({e}). {UNTOUCHED}")
     return staging
 
 
 def publish(staging, dest):
     """Swap a finished `staging` folder into place, so the old install is only removed once the new one is complete.
-    A crash between the two renames leaves `.<name>.old`; running the install again cleans it up."""
+    A crash between the two renames leaves `.<name>.old` as the only copy; the next install puts it back first."""
     old = dest.with_name(f".{dest.name}.old")
-    shutil.rmtree(old, ignore_errors=True)
+    if old.exists():
+        if dest.exists():
+            shutil.rmtree(old, ignore_errors=True)
+        else:
+            os.replace(old, dest)
     if dest.exists():
         os.replace(dest, old)
     try:
         os.replace(staging, dest)
-    except OSError:
+    except OSError as e:
         if old.exists():
-            os.replace(old, dest)     # put the previous install back
+            try:
+                os.replace(old, dest)     # put the previous install back
+            except OSError as e2:
+                raise RestoreFailed(f"plugin: the install failed ({e}) and the previous one could not be put back ({e2}). It is in {old}; move it back to {dest} by hand.") from e2
         raise
     shutil.rmtree(old, ignore_errors=True)
 
@@ -129,6 +143,10 @@ def main(argv=None):
             publish(staging, dest)
         except subprocess.CalledProcessError as e:
             sys.exit(f"plugin: git failed ({(e.stderr or '').strip() or e}). {UNTOUCHED}")
+        except RestoreFailed as e:
+            sys.exit(str(e))
+        except OSError as e:
+            sys.exit(f"plugin: could not install the plugin ({e}). {UNTOUCHED}")
         finally:
             shutil.rmtree(staging, ignore_errors=True)
         print(f"verified commit {head[:12]} and placed it in {dest}. ./guarded --sandbox will load it (settings: config/sandbox.json).")
@@ -164,6 +182,8 @@ def main(argv=None):
                     sys.exit(f"plugin: refusing unsafe archive member {m.name!r}. {UNTOUCHED}")
             t.extractall(staging, filter="data") if hasattr(tarfile, "data_filter") else t.extractall(staging)   # "data": no setuid or special files (older Pythons without it keep the checks above)
         publish(staging, dest)
+    except RestoreFailed as e:
+        sys.exit(str(e))
     except (tarfile.TarError, OSError) as e:
         sys.exit(f"plugin: could not install the archive ({e}). {UNTOUCHED}")
     finally:
