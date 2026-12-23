@@ -90,12 +90,14 @@ for argv, code_want in ((["-h"], 0), (["context-mode", "--table", "/x"], 2)):
     check(f"the real plugin.py under python -I: {' '.join(argv)} exits {code_want}", r.returncode == code_want, (r.returncode, r.stderr[-150:]))
 
 # --- what main() does with a pinned row: a copy of plugin.py next to its own config/plugins.tsv, `get` stubbed (no network)
-def run_row(row, argv, answers):
-    """Run main() on a one-row table. `answers` maps a URL part to the bytes `get` returns for it. Returns (exit message or None, {installed file: mode})."""
+def run_row(row, argv, answers, preseed=None):
+    """Run main() on a one-row table. `answers` maps a URL part to the bytes `get` returns for it; `preseed` maps a path under plugins/ to the text of an already installed file. Returns (exit message or None, {path under plugins/: mode}); folders end in "/"."""
     t = pathlib.Path(tempfile.mkdtemp()).resolve()
     (t / "bin").mkdir(); (t / "config").mkdir(); (t / "plugins").mkdir()
     shutil.copy(HERE / "bin" / "plugin.py", t / "bin" / "plugin.py")
     (t / "config" / "plugins.tsv").write_text("\t".join(row) + "\n")
+    for rel, text in (preseed or {}).items():
+        (t / "plugins" / rel).parent.mkdir(parents=True, exist_ok=True); (t / "plugins" / rel).write_text(text)
     sp = importlib.util.spec_from_file_location("plugin_copy", t / "bin" / "plugin.py")
     mod = importlib.util.module_from_spec(sp); sp.loader.exec_module(mod)
     mod.get = lambda url: next(v for k, v in answers.items() if k in url)
@@ -104,7 +106,9 @@ def run_row(row, argv, answers):
             mod.main(argv); msg = None
         except SystemExit as e:
             msg = str(e.code)
-    modes = {str(f.relative_to(t / "plugins")): f.stat().st_mode for f in (t / "plugins").rglob("*") if f.is_file()}
+        except Exception as e:      # a crash is a failed check, not a failed test run
+            msg = f"crashed: {e!r}"
+    modes = {str(f.relative_to(t / "plugins")) + ("" if f.is_file() else "/"): f.stat().st_mode for f in (t / "plugins").rglob("*")}
     shutil.rmtree(t, ignore_errors=True)
     return msg, modes
 
@@ -126,6 +130,64 @@ msg, modes = run_row(("p", "1.0.0", integrity, "https://registry.npmjs.org/p/-/p
 mode = modes.get("p/package/run.js", -1)
 check("an npm plugin installs", msg is None and mode != -1, msg)
 check("... and its files lose the setuid bit (Pythons without tarfile.data_filter keep the old behaviour)", not hasattr(tarfile, "data_filter") or not mode & 0o4000, oct(mode))
+
+# An install goes through a staging folder, so a failure leaves the previous install untouched and nothing else behind.
+OLD = {"p/package/index.js": "OLD"}
+NPM_ROW = ("p", "1.0.0", integrity, "https://registry.npmjs.org/p/-/p-1.0.0.tgz", "MIT", "")
+def npm_answers(archive):
+    return {"-/p-1.0.0.tgz": archive, "registry.npmjs.org/p/1.0.0": meta}
+def untouched(files):
+    return sorted(files) == ["p/", "p/package/", "p/package/index.js"]
+
+buf = io.BytesIO()
+with tarfile.open(fileobj=buf, mode="w:gz") as t:
+    info = tarfile.TarInfo("package/evil"); info.type = tarfile.SYMTYPE; info.linkname = "/etc/passwd"
+    t.addfile(info)
+evil = buf.getvalue()
+evil_int = "sha512-" + base64.b64encode(hashlib.sha512(evil).digest()).decode()
+msg, files = run_row(("p", "1.0.0", evil_int, NPM_ROW[3], "MIT", ""), ["p", "--yes"], {"-/p-1.0.0.tgz": evil, "registry.npmjs.org/p/1.0.0": json.dumps({"dist": {"integrity": evil_int}, "license": "MIT"}).encode()}, OLD)
+check("npm: an unsafe archive is refused and the previous install is untouched", "unsafe archive member" in str(msg) and untouched(files), (msg, sorted(files)))
+
+msg, files = run_row(NPM_ROW, ["p", "--yes"], npm_answers(gz), OLD)
+check("npm: a good install replaces the previous one and leaves nothing behind", msg is None and sorted(files) == ["p/", "p/package/", "p/package/run.js"], (msg, sorted(files)))
+
+msg, files = run_row(NPM_ROW, ["p", "--yes"], npm_answers(b"not the pinned archive"), OLD)
+check("npm: a download that fails the SHA-512 check leaves the previous install untouched", "SHA-512" in str(msg) and untouched(files), (msg, sorted(files)))
+
+real_replace = os.replace
+def failing_swap(src, dst, *a, **k):
+    if pathlib.Path(src).name == ".p.new":
+        raise OSError("disk full")
+    return real_replace(src, dst, *a, **k)
+with mock.patch.object(os, "replace", failing_swap):
+    msg, files = run_row(NPM_ROW, ["p", "--yes"], npm_answers(gz), OLD)
+check("npm: a swap that fails half way puts the previous install back", "untouched" in str(msg) and untouched(files), (msg, sorted(files)))
+
+def fake_git(head, fail=False):
+    """Stands in for git: clone makes a folder with a .git inside; rev-parse says `head`."""
+    def run(cmd, **kw):
+        args = cmd[3:]
+        if fail and args[0] == "clone":
+            raise subprocess.CalledProcessError(128, cmd, stderr="network is down")
+        if args[0] == "clone":
+            d = pathlib.Path(args[-1]); (d / ".git").mkdir(parents=True); (d / "new.txt").write_text("NEW")
+        return subprocess.CompletedProcess(cmd, 0, stdout=head + "\n" if "rev-parse" in args else "")
+    return run
+
+GIT_ROW = ("p", SHA, SHA, "https://github.com/o/r.git", "MIT", "", "git")
+GIT_OLD = {"p/index.js": "OLD"}
+def git_untouched(files):
+    return sorted(files) == ["p/", "p/index.js"]
+def git_install(head, fail=False):
+    with mock.patch.object(shutil, "which", return_value="/usr/bin/git"), mock.patch.object(subprocess, "run", fake_git(head, fail)):
+        return run_row(GIT_ROW, ["p", "--yes"], GH, GIT_OLD)
+
+msg, files = git_install("0" * 40, fail=True)
+check("git: a failed clone gives a plain message and leaves the previous install untouched", "plugin:" in str(msg) and "untouched" in str(msg) and git_untouched(files), (msg, sorted(files)))
+msg, files = git_install("0" * 40)
+check("git: a checkout that is not the pinned commit is refused and the previous install is untouched", "does not match" in str(msg) and git_untouched(files), (msg, sorted(files)))
+msg, files = git_install(SHA)
+check("git: a good install replaces the previous one, drops .git and records the commit", msg in (None, "0") and sorted(files) == ["p/", "p/.guarded-pinned-commit", "p/new.txt"], (msg, sorted(files)))
 
 print("\nPASS: all plugin tests passed." if not failed else "\nFAIL: " + ", ".join(failed))
 sys.exit(1 if failed else 0)
