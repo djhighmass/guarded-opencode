@@ -206,7 +206,7 @@ case "$cmd" in
     drift_fail() { local v; v="$("$oc" --version 2>/dev/null | head -n1 || true)"; echo; echo "FAIL: $1"; echo "Your OpenCode is: ${v:-unknown}. A new OpenCode version is the usual cause. Do not rely on these rules until you know why; open an issue with this output."; exit 1; }
     echo "1. Does any tool run without asking?"
     AUDIT_INLINE=1 OPENCODE_BIN="$oc" python3 -I "$G/checks/tool_audit.py" "$tmpcfg" call "$G/checks/tool_audit_calls.json" | tee "$tmpcfg.out"
-    ok='^(read|glob|grep|question|opencode_worktree_list|opencode_models|opencode_session_rename|opencode_session_create|opencode_session_prompt|opencode_list_mcp_resources|opencode_list_mcp_events|opencode_read_mcp_resource|opencode_session_interrupt)$'
+    ok='^(read|glob|grep|question|opencode_worktree_list|opencode_models|opencode_session_rename|opencode_list_mcp_resources|opencode_list_mcp_events|opencode_read_mcp_resource|opencode_session_interrupt)$'
     bad="$(awk '/RAN WITHOUT ASKING/ {print $1}' "$tmpcfg.out" | grep -Ev "$ok" || true)"
     if [[ -n "$bad" ]]; then drift_fail "these tools ran without asking: $(echo "$bad" | tr '\n' ' ')"; fi
     echo; echo "PASS: no tool outside the expected list ran without asking."
@@ -221,7 +221,7 @@ case "$cmd" in
 import re, sys
 rows = [re.match(r"^\s+(\S+)\s+offered=\S+\s*->\s*(.*)$", l.rstrip("\n")) for l in open(sys.argv[1]) if re.match(r"^\s+\S+\s+offered=", l)]
 rows = [(m.group(1), m.group(2)) for m in rows if m]
-must_not_run = {"execute", "subagent", "opencode_worktree_create", "opencode_session_move"}
+must_not_run = {"execute", "subagent", "opencode_worktree_create", "opencode_session_move", "opencode_session_create", "opencode_session_prompt"}
 bad = [n for n, v in rows if n in must_not_run and ("RAN" in v or v.startswith("ASKED"))]
 reads = [v for n, v in rows if n == "read"]
 if len(reads) < 2 or not reads[1].startswith("did not run"):

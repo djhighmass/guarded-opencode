@@ -13,8 +13,8 @@
 - **Name-based command blocks can be bypassed.** In a test, a rule blocking commands that start with `adb` was bypassed by asking for
   `/usr/bin/adb`. This package does not ship such a rule; if you add one, expect that.
 - **Tools that run without asking.** On OpenCode 2.4.5, 2.5.0 and 2.6.4: `opencode_worktree_list`, `opencode_models`, `opencode_session_rename`,
-  `opencode_list_mcp_resources`, `opencode_list_mcp_events` and `opencode_read_mcp_resource` (all harmless here), and on 2.5.0 and later `opencode_session_interrupt` (it only stops a session; the audit reached it without a prompt, using a session that does not exist), and on 2.6.4 `opencode_session_create` and `opencode_session_prompt` (the model can start a session or send text to one without asking, which costs tokens; a new session keeps the same guards: shell asks, files outside the project are refused, other providers are refused), plus `read`, `glob`,
-  `grep` and `question` by design. Creating worktrees and moving sessions are blocked. Re-run `guarded check` after upgrading.
+  `opencode_list_mcp_resources`, `opencode_list_mcp_events` and `opencode_read_mcp_resource` (all harmless here), and on 2.5.0 and later `opencode_session_interrupt` (it only stops a session; the audit reached it without a prompt, using a session that does not exist), plus `read`, `glob`,
+  `grep` and `question` by design. Creating worktrees, moving sessions, creating sessions and prompting sessions are blocked (OpenCode 2.6.4 lets a session created with another `directory` read files there without asking, so those two tools are denied. They run without any permission check, so a rule to ask instead has no effect: tested on 2.6.4). Re-run `guarded check` after upgrading.
 - **Parallel requests.** When a model sends several tool calls at once and you reject one with a message, OpenCode cancels the others in
   that batch. Approving a cancelled one does nothing.
 - **Project settings.** A repository's `opencode.json(c)` and `.opencode/` can change OpenCode's behaviour. We pass the rules in the highest-priority channel (it beat a hostile file
