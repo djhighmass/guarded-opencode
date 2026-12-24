@@ -192,6 +192,19 @@
 }
 ],
 [
+"opencode_session_create",
+{
+"title": "audit created"
+}
+],
+[
+"opencode_session_prompt",
+{
+"sessionID": "ses_audit_no_such_session",
+"text": "audit prompt"
+}
+],
+[
 "opencode_session_interrupt",
 {
 "sessionID": "ses_audit_no_such_session"
