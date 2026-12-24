@@ -34,6 +34,8 @@ __EXTRA_DENY_PERMISSIONS__
     // These OpenCode tools run WITHOUT any permission check, so they can only be blocked (see checks/tool_audit.py).
     { "action": "opencode_worktree_create", "resource": "*", "effect": "deny" },
     { "action": "opencode_session_move", "resource": "*", "effect": "deny" },
+    { "action": "opencode_session_create", "resource": "*", "effect": "deny" },
+    { "action": "opencode_session_prompt", "resource": "*", "effect": "deny" },
     // Tools that read or write outside the project folder: denied, not asked. Shell commands are NOT covered by this (see docs/KNOWN-GAPS.md).
     { "action": "external_directory", "resource": "*", "effect": "deny" }
   ],
@@ -52,7 +54,9 @@ __EXTRA_DENY_POLICIES__
     { "action": "tool.use", "resource": "ctx_upgrade:*", "effect": "deny" },
     { "action": "tool.use", "resource": "ctx_purge:*", "effect": "deny" },
     { "action": "tool.use", "resource": "opencode_worktree_create:*", "effect": "deny" },
-    { "action": "tool.use", "resource": "opencode_session_move:*", "effect": "deny" }
+    { "action": "tool.use", "resource": "opencode_session_move:*", "effect": "deny" },
+    { "action": "tool.use", "resource": "opencode_session_create:*", "effect": "deny" },
+    { "action": "tool.use", "resource": "opencode_session_prompt:*", "effect": "deny" }
   ],
 
   // These built-in subagents add their own "allow shell / external / web" rules, so they are switched off.
