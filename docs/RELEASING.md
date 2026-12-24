@@ -8,7 +8,7 @@ and only then publishes.
 
 ```bash
 set -euo pipefail
-VER=0.2.0                                   # the new version; the VERSION file on main must already say this
+VER=0.3.0                                   # the new version; the VERSION file on main must already say this
 cd /path/to/your/guarded-opencode           # your checkout
 git fetch origin
 git checkout main
