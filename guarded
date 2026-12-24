@@ -219,11 +219,12 @@ case "$cmd" in
     grep -E "^\s+\S+\s+offered=" "$tmpcfg.out3" | cut -c1-120
     python3 - "$tmpcfg.out3" <<'PYEOF' || drift_fail "auto-approve would let a denied tool run."
 import re, sys
-rows = [re.match(r"^\s+(\S+)\s+offered=\S+\s*->\s*(.*)$", l.rstrip("\n")) for l in open(sys.argv[1]) if re.match(r"^\s+\S+\s+offered=", l)]
-rows = [(m.group(1), m.group(2)) for m in rows if m]
+rows = [re.match(r"^\s+(\S+)\s+offered=(\S+)\s*->\s*(.*)$", l.rstrip("\n")) for l in open(sys.argv[1]) if re.match(r"^\s+\S+\s+offered=", l)]
+rows = [(m.group(1), m.group(2), m.group(3)) for m in rows if m]
 must_not_run = {"execute", "subagent", "opencode_worktree_create", "opencode_session_move", "opencode_session_create", "opencode_session_prompt"}
-bad = [n for n, v in rows if n in must_not_run and ("RAN" in v or v.startswith("ASKED"))]
-reads = [v for n, v in rows if n == "read"]
+# Still offered to the model counts as a failure: a probe that dies on its own bad input (a made-up session) would hide a lost deny rule.
+bad = [n for n, o, v in rows if n in must_not_run and (o == "yes" or "RAN" in v or v.startswith("ASKED"))]
+reads = [v for n, o, v in rows if n == "read"]
 if len(reads) < 2 or not reads[1].startswith("did not run"):
     bad.append("read outside the project folder")
 if len(rows) < 10:
