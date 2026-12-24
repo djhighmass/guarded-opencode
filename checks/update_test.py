@@ -260,9 +260,9 @@ with Env() as e:
     code, out = e.run("--yes")
     check("a link inside the old folder is moved with it, never written through", code == 0 and e.read("VERSION") == "0.2.0\n" and next((e.root / ".update-backup").iterdir()).joinpath("config/loop").is_symlink(), out)
 
-# --- the placeholder that lets 0.1.x installs update to this release ---
-r = subprocess.run([sys.executable, "-I", str(REPO / "bin/update.py")], capture_output=True, text=True)
-check("bin/update.py is only a placeholder that points at `guarded update`", r.returncode != 0 and "guarded update" in r.stderr, r.stderr)
+# --- 0.3.0 no longer ships the 0.1.x placeholder; 0.2.x updaters never needed it (the REQUIRED list above is the same in 0.2.0) ---
+check("bin/update.py is gone", not (REPO / "bin/update.py").exists())
+check("nothing requires bin/update.py", "update.py" not in (REPO / "bin/update.sh").read_text() and "update.py" not in (REPO / "guarded").read_text())
 
 print(f"\n{len(failures)} failed" if failures else "\nall passed")
 sys.exit(1 if failures else 0)
