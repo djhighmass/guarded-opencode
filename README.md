@@ -157,14 +157,16 @@ Without it, an approved command runs as you. With it, OpenCode's shell commands 
 
 ### Ubuntu 24.04 AppArmor
 Ubuntu 24.04 stops ordinary programs, `bwrap` included, from creating the user namespaces a sandbox needs, so `--sandbox` refuses to start (`bwrap: setting up uid map:
-Permission denied`). Ubuntu ships an AppArmor profile that allows it for `bwrap` only and denies capabilities to what runs inside; the restriction stays on for other programs:
+Permission denied`). Ubuntu ships an AppArmor profile that allows it for `bwrap` only and denies capabilities to what runs inside; the restriction stays on for other programs.
+
+First run `ls /etc/apparmor.d/*bwrap*`. If it lists a file that you did not put there by following these steps, this machine already has a `bwrap` policy: leave it alone, run only `sudo apt install bubblewrap` and `guarded check --sandbox`, and do not use the undo steps.
 ```sh
 sudo apt install bubblewrap apparmor-profiles
 sudo cp /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/
 sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
 guarded check --sandbox
 ```
-It applies to every user of `bwrap` on the machine. To undo it:
+It applies to every user of `bwrap` on the machine. To undo it, **first close every `guarded --sandbox` session**: one that is still running can carry on without the sandbox.
 ```sh
 sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict
 sudo rm /etc/apparmor.d/bwrap-userns-restrict
