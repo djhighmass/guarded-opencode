@@ -182,6 +182,12 @@ r = run_check()
 check("guarded check: a violation seen before the output was cut short is still reported as one",
       r.returncode == 1 and "auto-approve would let a denied tool run" in r.stdout and "no readable results" not in r.stdout, r.stdout[-300:] + r.stderr[-200:])
 
+rows = ["  read  offered=yes -> ran"] + ["  shell  offered=yes -> did not run"] * 10       # no second read row: the outside-folder read was never checked
+(root / "checks" / "tool_audit.py").write_text(f"print({chr(10).join(rows)!r})\n")
+r = run_check()
+check("guarded check: a missing outside-folder read row is reported as unreadable results, not as a denied tool running",
+      r.returncode == 1 and "no readable results" in r.stdout and "denied tool run" not in r.stdout, r.stdout[-300:] + r.stderr[-200:])
+
 # --- the audit when its port is already taken (a leftover `opencode serve` from an interrupted check): a plain message, no traceback
 import socket
 busy = socket.socket(); busy.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
