@@ -14,6 +14,8 @@ import shutil as _sh
 OC = pathlib.Path(os.environ.get("OPENCODE_BIN") or _sh.which("opencode") or "opencode")
 MOCK_PORT, OC_PORT = 11499, 4099
 offered, script = {}, []
+BUSY_TEXT = "hold-this-SECRET-OF-ANOTHER-SESSION"   # a session prompted with this is kept busy by the fake model
+held, release = threading.Event(), threading.Event()
 DETAILS = {"format": "gguf", "family": "mock", "parameter_size": "1B", "quantization_level": "Q4"}
 
 
@@ -40,6 +42,9 @@ class Mock(http.server.BaseHTTPRequestHandler):
         for t in tools:
             offered[t["function"]["name"]] = t["function"].get("parameters")
         last = body["messages"][-1]
+        if tools and last["role"] == "user" and BUSY_TEXT in json.dumps(last):
+            held.set(); release.wait(60)
+            return                          # the client is gone once the session was interrupted
         call = script.pop(0) if tools and last["role"] == "user" and script else None
         self.send_response(200); self.send_header("Content-Type", "text/event-stream"); self.end_headers()
 
@@ -144,6 +149,14 @@ def main():
                      for c in x.get("content", []) if c.get("type") == "tool"]
             return asked, forms, parts
 
+        def busy_session():                 # a second session, in another folder, that stays in the middle of a model request
+            (T / "other").mkdir(exist_ok=True); held.clear(); release.clear()
+            sid = api("POST", "/api/session", {"title": "busy", "location": {"directory": str(T / "other")}})["data"]["id"]
+            api("POST", f"/api/session/{sid}/prompt", {"text": BUSY_TEXT})
+            if not held.wait(20):
+                sys.exit("tool_audit: the busy test session did not start")
+            return sid
+
         run(None)
         if mode == "list":
             print(json.dumps({"tools": offered}, indent=1))
@@ -151,6 +164,9 @@ def main():
         print(f"offered ({len(offered)}): {' '.join(sorted(offered))}")
         for call in calls:
             args = json.loads(json.dumps(call[1]).replace("__WS__", str(T / "ws")))
+            other = busy_session() if "__BUSY__" in json.dumps(args) else None
+            if other:
+                args = json.loads(json.dumps(args).replace("__BUSY__", other))
             asked, forms, parts = run([call[0], args])
             st = parts[0]["state"] if parts else {}
             err = (st.get("error") or {}).get("message", "")
@@ -166,6 +182,10 @@ def main():
                 out = "".join(x.get("text", "") for x in st["content"])
                 print(f"OUTPUT ({len(out)} chars):\n{out[:1500]}")
             print(f"  {call[0]:28} offered={'yes' if call[0] in offered else 'NO '} -> {verdict}")
+            if other:
+                stopped = other not in api("GET", "/api/session/active")["data"]
+                print(f"  busy session: stopped={'yes' if stopped else 'NO'} leaked={'yes' if BUSY_TEXT in json.dumps(parts) else 'no'}")
+                release.set()
     finally:
         try:
             os.killpg(proc.pid, 15); proc.wait(10)
