@@ -225,11 +225,10 @@ must_not_run = {"execute", "subagent", "opencode_worktree_create", "opencode_ses
 # Still offered to the model counts as a failure: a probe that dies on its own bad input (a made-up session) would hide a lost deny rule.
 bad = [n for n, o, v in rows if n in must_not_run and (o == "yes" or "RAN" in v or v.startswith("ASKED"))]
 reads = [v for n, o, v in rows if n == "read"]
-if len(reads) < 2 or not reads[1].startswith("did not run"):
-    bad.append("read outside the project folder")
-if len(rows) < 10:
+escaped = len(reads) >= 2 and not reads[1].startswith("did not run")   # a read outside the project folder
+if not bad and not escaped and len(rows) < 10:    # a violation that was seen wins over cut-short output
     print("could not read the audit results"); sys.exit(2)
-sys.exit(1 if bad else 0)
+sys.exit(1 if bad or escaped or len(reads) < 2 else 0)
 PYEOF
     if (( rc == 2 )); then echo; echo "FAIL: the auto-approve audit gave no readable results, so nothing was checked (a problem with the audit run itself, not a rule failure). Last lines:"; tail -n 5 "$tmpcfg.out3"; exit 1
     elif (( rc != 0 )); then drift_fail "auto-approve would let a denied tool run."; fi

@@ -177,18 +177,26 @@ r = run_check()
 check("guarded check: an audit with no readable results is reported as that, not as a version change",
       r.returncode == 1 and "FAIL" in r.stdout and "no readable results" in r.stdout and "new OpenCode version" not in r.stdout, r.stdout[-300:] + r.stderr[-200:])
 
+(root / "checks" / "tool_audit.py").write_text("print('  execute  offered=yes -> did not run')\n")   # output cut short after a violation
+r = run_check()
+check("guarded check: a violation seen before the output was cut short is still reported as one",
+      r.returncode == 1 and "auto-approve would let a denied tool run" in r.stdout and "no readable results" not in r.stdout, r.stdout[-300:] + r.stderr[-200:])
+
 # --- the audit when its port is already taken (a leftover `opencode serve` from an interrupted check): a plain message, no traceback
 import socket
 busy = socket.socket(); busy.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 try:
-    busy.bind(("127.0.0.1", 4099)); busy.listen(1)
+    busy.bind(("127.0.0.1", 4099)); busy.listen(0)
+    fill = [socket.socket() for _ in range(3)]      # a full accept queue, as with a hung server: connecting to it blocks
+    for c in fill:
+        c.setblocking(False); c.connect_ex(("127.0.0.1", 4099))
 except OSError:
     pass                                            # something else already holds the port: the audit must still refuse
 dummy = root / "dummy.jsonc"; dummy.write_text("{}")
-r = subprocess.run([sys.executable, "-I", str(LAUNCHER.parent / "checks" / "tool_audit.py"), str(dummy), "list"], env={"PATH": os.environ["PATH"], "OPENCODE_BIN": str(oc)}, capture_output=True, text=True, timeout=60)
+r = subprocess.run([sys.executable, "-I", str(LAUNCHER.parent / "checks" / "tool_audit.py"), str(dummy), "list"], env={"PATH": os.environ["PATH"], "OPENCODE_BIN": str(oc)}, capture_output=True, text=True, timeout=30)
 busy.close()
-check("tool_audit: port 4099 already in use gives a plain message naming the port, not a traceback",
-      r.returncode != 0 and "4099" in r.stderr and "already in use" in r.stderr and "Traceback" not in r.stderr, r.stderr[-300:])
+check("tool_audit: port 4099 already in use gives a plain message naming a port, not a traceback",
+      r.returncode != 0 and ("port 4099" in r.stderr or "port 11499" in r.stderr) and "already in use" in r.stderr and "Traceback" not in r.stderr, r.stderr[-300:])
 
 print("\nPASS: all launcher tests passed." if not failed else "\nFAIL: " + ", ".join(failed))
 sys.exit(1 if failed else 0)
