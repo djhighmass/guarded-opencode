@@ -12,7 +12,9 @@ img=ubuntu-24.04-server-cloudimg-amd64.img
 curl -fLO "$base/$img"
 curl -fLO "$base/SHA256SUMS"
 grep "$img\$" SHA256SUMS | sha256sum -c
-
+```
+Go on only if that says `OK`; if it does not, delete the image and download it again.
+```sh
 ssh-keygen -q -t ed25519 -N '' -f vmkey
 cat > user-data <<EOF
 #cloud-config
@@ -45,7 +47,7 @@ vm cloud-init status --wait
 From your checkout on the host, copy the code in (uncommitted changes included), install OpenCode 2 and run:
 ```sh
 cd ~/guarded-opencode     # your checkout, wherever it is
-tar cz --exclude=.git --exclude=state . | vm 'rm -rf g && mkdir g && tar xz -C g'
+(set -o pipefail; tar cz --exclude=./.git --exclude=./state . | vm 'rm -rf g && mkdir g && tar xz -C g') || echo "COPY FAILED: stop here"
 vm 'curl -fsSL https://opencode.ai/v2/install | bash'
 vm 'export PATH=$HOME/.opencode/bin:$PATH; opencode --version; cd g && ./guarded check'
 vm 'cd g && for t in launcher update plugin; do python3 -I checks/${t}_test.py || exit 1; done'
@@ -53,8 +55,8 @@ vm 'cd g && for t in launcher update plugin; do python3 -I checks/${t}_test.py |
 `guarded check` should end with three `PASS` lines. Note the OpenCode version it ran on when you report a result.
 
 ## Sandbox check
-Ubuntu 24.04 blocks `bwrap` until you do the steps in [Ubuntu 24.04 AppArmor](../README.md#ubuntu-2404-apparmor), inside the VM. Then (the plugin install asks before
-downloading):
+Ubuntu 24.04 blocks `bwrap` until you do the steps in [Ubuntu 24.04 AppArmor](../README.md#ubuntu-2404-apparmor), inside the VM, but leave out their last line
+(`guarded check --sandbox`): the plugin is not installed yet, and the commands below run that check. The plugin install asks before downloading:
 ```sh
 vm -t 'cd g && ./guarded plugin sandbox-mode'
 vm 'export PATH=$HOME/.opencode/bin:$PATH; cd g && ./guarded check --sandbox'
