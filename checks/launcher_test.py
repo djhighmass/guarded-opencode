@@ -188,6 +188,13 @@ r = run_check()
 check("guarded check: a missing outside-folder read row is reported as unreadable results, not as a denied tool running",
       r.returncode == 1 and "no readable results" in r.stdout and "denied tool run" not in r.stdout, r.stdout[-300:] + r.stderr[-200:])
 
+# --- `--sandbox` when bubblewrap cannot start (a stand-in bwrap that fails): the message must point to our README, which has the Ubuntu fix
+if os.uname().sysname == "Linux":
+    stub = root / "stub"; stub.mkdir(); (stub / "bwrap").write_text("#!/bin/sh\nexit 1\n"); (stub / "bwrap").chmod(0o755)
+    r = subprocess.run([str(root / "guarded"), "--sandbox", "check"], cwd=stub, env={"PATH": f"{stub}:{os.environ['PATH']}", "HOME": str(root), "GUARDED_STATE": str(root / "state"), "OPENCODE_BIN": str(oc)}, capture_output=True, text=True, timeout=60)
+    check("--sandbox refused because bubblewrap cannot start points to our README's AppArmor steps, which exist",
+          r.returncode != 0 and "Ubuntu 24.04 AppArmor" in r.stderr and "### Ubuntu 24.04 AppArmor" in (LAUNCHER.parent / "README.md").read_text(), r.stderr[-300:])
+
 # --- the audit when its port is already taken (a leftover `opencode serve` from an interrupted check): a plain message, no traceback
 import socket
 busy = socket.socket(); busy.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
