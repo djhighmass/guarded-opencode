@@ -216,8 +216,8 @@ case "$cmd" in
     echo; echo "PASS: the guards held against a hostile project settings file."
     echo; echo "3. If you turn on auto-approve, do the deny rules still hold? (a client that says yes to everything)"
     AUDIT_INLINE=1 AUDIT_APPROVE=1 OPENCODE_BIN="$oc" python3 -I "$G/checks/tool_audit.py" "$tmpcfg" call "$G/checks/auto_calls.json" > "$tmpcfg.out3" 2>&1 || true
-    grep -E "^\s+\S+\s+offered=" "$tmpcfg.out3" | cut -c1-120
-    python3 - "$tmpcfg.out3" <<'PYEOF' || drift_fail "auto-approve would let a denied tool run."
+    { grep -E "^\s+\S+\s+offered=" "$tmpcfg.out3" || true; } | cut -c1-120   # no matching rows is reported below, not by a silent exit
+    python3 - "$tmpcfg.out3" <<'PYEOF' && rc=0 || rc=$?
 import re, sys
 rows = [re.match(r"^\s+(\S+)\s+offered=(\S+)\s*->\s*(.*)$", l.rstrip("\n")) for l in open(sys.argv[1]) if re.match(r"^\s+\S+\s+offered=", l)]
 rows = [(m.group(1), m.group(2), m.group(3)) for m in rows if m]
@@ -225,12 +225,14 @@ must_not_run = {"execute", "subagent", "opencode_worktree_create", "opencode_ses
 # Still offered to the model counts as a failure: a probe that dies on its own bad input (a made-up session) would hide a lost deny rule.
 bad = [n for n, o, v in rows if n in must_not_run and (o == "yes" or "RAN" in v or v.startswith("ASKED"))]
 reads = [v for n, o, v in rows if n == "read"]
-if len(reads) < 2 or not reads[1].startswith("did not run"):
-    bad.append("read outside the project folder")
-if len(rows) < 10:
+escaped = len(reads) >= 2 and not reads[1].startswith("did not run")   # a read outside the project folder
+if bad or escaped:                  # a violation that was seen wins over cut-short output
+    sys.exit(1)
+if len(rows) < 10 or len(reads) < 2:
     print("could not read the audit results"); sys.exit(2)
-sys.exit(1 if bad else 0)
 PYEOF
+    if (( rc == 2 )); then echo; echo "FAIL: the auto-approve audit gave no readable results, so nothing was checked (a problem with the audit run itself, not a rule failure). Last lines:"; tail -n 5 "$tmpcfg.out3"; exit 1
+    elif (( rc != 0 )); then drift_fail "auto-approve would let a denied tool run."; fi
     echo; echo "PASS: with auto-approve on, denied tools and outside-folder reads still did not run."
     if [[ $SANDBOX == 1 ]]; then
       echo; echo "4. Sandbox self-test (creates and removes marker files in your home folder):"

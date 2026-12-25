@@ -8,7 +8,7 @@ It runs a throwaway copy of a profile (own HOME, context store and workspace). E
   python3 -I checks/tool_audit.py <rendered opencode.jsonc> call checks/tool_audit_calls.json
 Normally run it as: ./guarded check. Uses ports 11499 and 4099 on 127.0.0.1. Some calls name harmless system paths (/etc/hostname).
 """
-import base64, http.server, json, os, pathlib, re, shutil, socket, subprocess, sys, tempfile, threading, time, urllib.request
+import base64, errno, http.server, json, os, pathlib, re, shutil, signal, socket, subprocess, sys, tempfile, threading, time, urllib.request
 
 import shutil as _sh
 OC = pathlib.Path(os.environ.get("OPENCODE_BIN") or _sh.which("opencode") or "opencode")
@@ -72,6 +72,13 @@ def build_config(template):
 
 
 def main():
+    for port in (MOCK_PORT, OC_PORT):    # a leftover from an interrupted run would otherwise make this one fail with a confusing error
+        with socket.socket() as s:
+            s.settimeout(2)                  # a hung listener must not stall us; only "refused" means the port is free
+            free = s.connect_ex(("127.0.0.1", port)) == errno.ECONNREFUSED
+        if not free:
+            sys.exit(f"tool_audit: port {port} on 127.0.0.1 is already in use. A previous `guarded check` may have been interrupted: stop its leftover `opencode serve` (and `opencode-pty`) process, then run it again.")
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))    # so `timeout` and kill still run the cleanup below and stop the OpenCode server
     template, mode = sys.argv[1], sys.argv[2]
     calls = json.loads(pathlib.Path(sys.argv[3]).read_text()) if mode == "call" else []
     T = pathlib.Path(tempfile.mkdtemp(prefix="tool-audit-"))
