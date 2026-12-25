@@ -44,12 +44,12 @@ vm cloud-init status --wait
 ```
 
 ## Run the checks
-From your checkout on the host, copy the code in (uncommitted changes included), install OpenCode 2 and run:
+From your checkout on the host, copy the code in (uncommitted changes included), install OpenCode 2 and run (the commands are chained, so a failed step stops the rest):
 ```sh
-cd ~/guarded-opencode     # your checkout, wherever it is
-(set -o pipefail; tar cz --exclude=./.git --exclude=./state . | vm 'rm -rf g && mkdir g && tar xz -C g') || echo "COPY FAILED: stop here"
-vm 'curl -fsSL https://opencode.ai/v2/install | bash'
-vm 'export PATH=$HOME/.opencode/bin:$PATH; opencode --version; cd g && ./guarded check'
+cd ~/guarded-opencode &&     # your checkout, wherever it is
+(set -o pipefail; tar cz --exclude=./.git --exclude=./state . | vm 'rm -rf g && mkdir g && tar xz -C g') &&
+vm 'set -o pipefail; curl -fsSL https://opencode.ai/v2/install | bash' &&
+vm 'export PATH=$HOME/.opencode/bin:$PATH; opencode --version; cd g && ./guarded check' &&
 vm 'cd g && for t in launcher update plugin; do python3 -I checks/${t}_test.py || exit 1; done'
 ```
 `guarded check` should end with three `PASS` lines. Note the OpenCode version it ran on when you report a result.
