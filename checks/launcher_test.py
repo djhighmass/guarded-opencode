@@ -169,5 +169,26 @@ check("guarded check fails when a tool ran without asking, shows the OpenCode ve
 oc.write_text("#!/bin/sh\n"); r = run_check()
 check("... and says 'unknown' when OpenCode prints no version", r.returncode == 1 and "Your OpenCode is: unknown." in r.stdout, r.stdout[-300:])
 
+# --- `guarded check` when the audit gives nothing to read: say so plainly, do not blame a new OpenCode version
+(root / "checks" / "tool_audit.py").write_text("print('nothing useful')\n")
+for f in ("hostile_project_files.json", "hostile_project_calls.json", "auto_calls.json"):
+    shutil.copy(LAUNCHER.parent / "checks" / f, root / "checks" / f)
+r = run_check()
+check("guarded check: an audit with no readable results is reported as that, not as a version change",
+      r.returncode == 1 and "FAIL" in r.stdout and "no readable results" in r.stdout and "new OpenCode version" not in r.stdout, r.stdout[-300:] + r.stderr[-200:])
+
+# --- the audit when its port is already taken (a leftover `opencode serve` from an interrupted check): a plain message, no traceback
+import socket
+busy = socket.socket(); busy.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+try:
+    busy.bind(("127.0.0.1", 4099)); busy.listen(1)
+except OSError:
+    pass                                            # something else already holds the port: the audit must still refuse
+dummy = root / "dummy.jsonc"; dummy.write_text("{}")
+r = subprocess.run([sys.executable, "-I", str(LAUNCHER.parent / "checks" / "tool_audit.py"), str(dummy), "list"], env={"PATH": os.environ["PATH"], "OPENCODE_BIN": str(oc)}, capture_output=True, text=True, timeout=60)
+busy.close()
+check("tool_audit: port 4099 already in use gives a plain message naming the port, not a traceback",
+      r.returncode != 0 and "4099" in r.stderr and "already in use" in r.stderr and "Traceback" not in r.stderr, r.stderr[-300:])
+
 print("\nPASS: all launcher tests passed." if not failed else "\nFAIL: " + ", ".join(failed))
 sys.exit(1 if failed else 0)
