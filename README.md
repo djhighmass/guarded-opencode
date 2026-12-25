@@ -155,6 +155,24 @@ Without it, an approved command runs as you. With it, OpenCode's shell commands 
 - `guarded check --sandbox` proves it on your machine: write inside works, write outside is blocked, a protected folder is unreadable, the network is closed (it creates and removes marker files in your home folder).
 - The other plugin we tested, `opencode-sandbox`, fails closed but has no per-host prompts; see `docs/ALTERNATIVES.md`.
 
+### Ubuntu 24.04 AppArmor
+Ubuntu 24.04 stops ordinary programs, `bwrap` included, from creating the user namespaces a sandbox needs, so `--sandbox` refuses to start (`bwrap: setting up uid map:
+Permission denied`). Ubuntu ships an AppArmor profile that allows it for `bwrap` only and denies capabilities to what runs inside; the restriction stays on for other programs.
+
+First run `ls /etc/apparmor.d/*bwrap*`. If it lists a file that you did not put there by following these steps, this machine already has a `bwrap` policy: leave it alone, run only `sudo apt install bubblewrap` and `guarded check --sandbox`, and do not use the undo steps.
+```sh
+sudo apt install bubblewrap apparmor-profiles
+sudo cp /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/
+sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
+guarded check --sandbox
+```
+It applies to every user of `bwrap` on the machine. To undo it, **first close every `guarded --sandbox` session**: one that is still running can carry on without the sandbox.
+```sh
+sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict
+sudo rm /etc/apparmor.d/bwrap-userns-restrict
+```
+Tested on Ubuntu 24.04 with bubblewrap 0.9.0. Avoid turning the restriction off system-wide (`kernel.apparmor_restrict_unprivileged_userns=0`): that lifts it for every program.
+
 ## Optional: context-mode
 context-mode keeps large tool output (including web search results) out of the model's context and stores it locally for search. It is **not bundled**: its licence
 (Elastic License 2.0) is free to use but is not open source, and it needs Node 24.15 or newer.
@@ -200,7 +218,7 @@ Nothing is written into your project folders by this tool.
 | "Model is unavailable" | free models come and go; try another name from `guarded models` |
 | A local model times out | the first reply on a CPU can take several minutes; the timeouts are already lengthened |
 | `guarded check` fails | a tool ran without asking. A new OpenCode version is the usual cause (the output shows your version). Do not use the tool until you know why; open an issue with the output |
-| `--sandbox` refuses to start | it needs a working bubblewrap: install it, or on Ubuntu 24.04 and later see the AppArmor note in the `opencode-sandbox-mode` README. Also run `guarded plugin sandbox-mode` once |
+| `--sandbox` refuses to start | it needs a working bubblewrap: install it, or on Ubuntu 24.04 and later see [Ubuntu 24.04 AppArmor](#ubuntu-2404-apparmor). Also run `guarded plugin sandbox-mode` once |
 
 ## What is in the folder
 | Path | Purpose |

@@ -99,7 +99,7 @@ sandbox_preflight() {
   # The sandbox plugin runs commands UNPROTECTED if the sandbox cannot start, so prove it can before we begin.
   if [[ "$(uname -s)" == Linux ]]; then
     command -v bwrap >/dev/null || die "--sandbox needs bubblewrap. Install it yourself, for example: sudo apt install bubblewrap"
-    bwrap --ro-bind / / --dev /dev true >/dev/null 2>&1 || die "bubblewrap is installed but cannot start a sandbox here (on Ubuntu 24.04 and later an AppArmor rule often blocks it; see the opencode-sandbox-mode README). Refusing to start without a working sandbox."
+    bwrap --ro-bind / / --dev /dev true >/dev/null 2>&1 || die "bubblewrap is installed but cannot start a sandbox here (on Ubuntu 24.04 and later an AppArmor rule often blocks it; see 'Ubuntu 24.04 AppArmor' in guarded's README.md). Refusing to start without a working sandbox."
   elif [[ "$(uname -s)" == Darwin ]]; then
     /usr/bin/sandbox-exec -p '(version 1)(allow default)' /usr/bin/true >/dev/null 2>&1 || die "the macOS sandbox (sandbox-exec) does not work here. Refusing to start without a working sandbox."
   else
