@@ -29,8 +29,10 @@
   limits for free models are not published.
 - **Platforms.** Tested on Ubuntu 24.04 with OpenCode 2.4.5, 2.5.0, 2.6.4 and 2.6.7 only. macOS and Linux with bash and python3 should work; Windows is untested
   (use WSL).
-- **Not re-run live.** The fake-model audit was run on this package. A prompt to a real model through this exact launcher was not; the
-  same configuration shape was used in the tests behind docs/FINDINGS.md.
+- **Tried only briefly with a real model.** On 2026-12-26, plain `guarded` (OpenCode 2.6.7, `deepseek`, in a throwaway Ubuntu 24.04 VM) was given four
+  requests, once each: `hostname` asked first and ran after "allow once"; a file write asked and, rejected, created nothing; a read outside the project was
+  blocked; a web fetch asked and, rejected, reached the test server not at all. Commands listed in `config/allow.txt` (such as `uname -r`) ran without
+  asking, as configured. One run of one model shows the rules apply to a real model, not how every model behaves (see docs/FINDINGS.md).
 - **context-mode and web results.** context-mode shortens large tool results (about 16 KB and up) to a few lines plus a search handle. In our setup test a web
   search result was cut to a title with no URL, and a small model made one up. Ask the model to search the stored result before trusting a link.
 - **context-mode needs Node 24.15 or newer** and is under the Elastic License 2.0 (free to use, not open source). This package never bundles it.
