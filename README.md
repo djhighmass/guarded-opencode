@@ -70,8 +70,8 @@ cd guarded-opencode
 is not on your `PATH` and show the line to add. Undo it any time with `guarded uninstall`. (Prefer not to? Run `/path/to/guarded-opencode/guarded` directly instead.)
 
 ## First run
-1. **Check the guards.** `guarded check` takes a few minutes and should end with two `PASS` lines. It starts OpenCode with a pretend model that tries every tool,
-   then again inside a folder with a hostile settings file, and confirms nothing runs without asking (except harmless read-only tools, which it lists).
+1. **Check the guards.** `guarded check` takes a few minutes and should end with three `PASS` lines. It starts OpenCode with a pretend model that tries every tool,
+   then again inside a folder with a hostile settings file and with auto-approve on, and confirms nothing runs without asking (except harmless read-only tools, which it lists).
 2. **See your choices.** `guarded models` lists the model names and what each provider says it does with your data.
 3. **Try it in a throwaway folder.**
    ```bash
@@ -191,7 +191,7 @@ Nothing is written into your project folders by this tool.
 - **A hosted model sees everything the agent reads**, including other people's names and messages if it can see them.
 - **Models sometimes ask for more than the task needs, and sometimes misreport what they did.** The guards check actions, not claims.
 - New OpenCode versions can add tools that do not ask. Re-run `guarded check` after every update.
-- Tested only on Ubuntu 24.04, with OpenCode 2.4.5, 2.5.0, 2.6.4 and 2.6.7 (the measurements above were made on 2.4.2). The rules, the audit and the sandbox were tested; we have not yet sent a real model prompt through this exact launcher.
+- Tested only on Ubuntu 24.04, with OpenCode 2.4.5, 2.5.0, 2.6.4 and 2.6.7 (the measurements above were made on 2.4.2). The rules, the audit and the sandbox were tested; a real model has been tried through this launcher only briefly (see `docs/KNOWN-GAPS.md`).
 
 ## Update and uninstall
 - **Update OpenCode** the way its documentation says, then run `guarded check` again.
