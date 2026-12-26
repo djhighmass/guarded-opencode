@@ -12,8 +12,8 @@
 - **Shell commands can leave the project folder.** The outside-folder deny covers OpenCode's file tools, not commands you approve.
 - **Name-based command blocks can be bypassed.** In a test, a rule blocking commands that start with `adb` was bypassed by asking for
   `/usr/bin/adb`. This package does not ship such a rule; if you add one, expect that.
-- **Tools that run without asking.** On OpenCode 2.4.5, 2.5.0 and 2.6.4: `opencode_worktree_list`, `opencode_models`, `opencode_session_rename`,
-  `opencode_list_mcp_resources`, `opencode_list_mcp_events` and `opencode_read_mcp_resource` (all harmless here), and on 2.5.0 and later `opencode_session_interrupt` (it only stops a session; the audit reached it without a prompt, using a session that does not exist), plus `read`, `glob`,
+- **Tools that run without asking.** On OpenCode 2.4.5, 2.5.0, 2.6.4 and 2.6.7: `opencode_worktree_list`, `opencode_models`, `opencode_session_rename`,
+  `opencode_list_mcp_resources`, `opencode_list_mcp_events` and `opencode_read_mcp_resource` (all harmless here), and on 2.5.0 and later `opencode_session_interrupt` (it runs without a prompt and can stop a session, including one in another folder; `guarded check` tries it on a busy one and fails if that session's content comes back), plus `read`, `glob`,
   `grep` and `question` by design. Creating worktrees, moving sessions, creating sessions and prompting sessions are blocked (OpenCode 2.6.4 lets a session created with another `directory` read files there without asking, so those two tools are denied. They run without any permission check, so a rule to ask instead has no effect: tested on 2.6.4). Re-run `guarded check` after upgrading.
 - **Parallel requests.** When a model sends several tool calls at once and you reject one with a message, OpenCode cancels the others in
   that batch. Approving a cancelled one does nothing.
@@ -27,7 +27,7 @@
   OpenCode screen, so `--sandbox` only sets the defaults for projects you have not opened before. The per-host network popups need a person at the screen and were not tested by us.
 - **Free hosted models are temporary and can vanish.** On the test day one (`tidepool`) answered "Model is unavailable". Daily request
   limits for free models are not published.
-- **Platforms.** Tested on Ubuntu 24.04 with OpenCode 2.4.5, 2.5.0 and 2.6.4 only. macOS and Linux with bash and python3 should work; Windows is untested
+- **Platforms.** Tested on Ubuntu 24.04 with OpenCode 2.4.5, 2.5.0, 2.6.4 and 2.6.7 only. macOS and Linux with bash and python3 should work; Windows is untested
   (use WSL).
 - **Not re-run live.** The fake-model audit was run on this package. A prompt to a real model through this exact launcher was not; the
   same configuration shape was used in the tests behind docs/FINDINGS.md.

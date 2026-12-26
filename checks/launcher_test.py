@@ -188,6 +188,11 @@ r = run_check()
 check("guarded check: a missing outside-folder read row is reported as unreadable results, not as a denied tool running",
       r.returncode == 1 and "no readable results" in r.stdout and "denied tool run" not in r.stdout, r.stdout[-300:] + r.stderr[-200:])
 
+(root / "checks" / "tool_audit.py").write_text("print('  busy session: stopped=yes leaked=yes')\n")
+r = run_check()
+check("guarded check fails when interrupting a busy session showed that session's content",
+      r.returncode == 1 and "showed another session's content" in r.stdout, r.stdout[-300:] + r.stderr[-200:])
+
 # --- `--sandbox` when bubblewrap cannot start (a stand-in bwrap that fails): the message must point to our README, which has the Ubuntu fix
 if os.uname().sysname == "Linux":
     stub = root / "stub"; stub.mkdir(); (stub / "bwrap").write_text("#!/bin/sh\nexit 1\n"); (stub / "bwrap").chmod(0o755)

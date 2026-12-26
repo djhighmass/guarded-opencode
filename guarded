@@ -18,7 +18,7 @@ find_opencode() {
   if [[ "$num" =~ ^1\. ]]; then
     die "found OpenCode $num at $oc, but these rules need OpenCode 2. The usual installer (opencode.ai/install) installs version 1. Run: opencode upgrade --major   or   curl -fsSL https://opencode.ai/v2/install | bash   then open a new terminal."
   elif [[ ! "$num" =~ ^2\. ]]; then
-    echo "guarded: warning: OpenCode reports version '${v:-unknown}'. These rules are written for OpenCode 2 (tested: 2.4.5, 2.5.0 and 2.6.4) and may not work on other versions." >&2
+    echo "guarded: warning: OpenCode reports version '${v:-unknown}'. These rules are written for OpenCode 2 (tested: 2.4.5, 2.5.0, 2.6.4 and 2.6.7) and may not work on other versions." >&2
   fi
   echo "$oc"
 }
@@ -209,6 +209,7 @@ case "$cmd" in
     ok='^(read|glob|grep|question|opencode_worktree_list|opencode_models|opencode_session_rename|opencode_list_mcp_resources|opencode_list_mcp_events|opencode_read_mcp_resource|opencode_session_interrupt)$'
     bad="$(awk '/RAN WITHOUT ASKING/ {print $1}' "$tmpcfg.out" | grep -Ev "$ok" || true)"
     if [[ -n "$bad" ]]; then drift_fail "these tools ran without asking: $(echo "$bad" | tr '\n' ' ')"; fi
+    if grep -q "leaked=yes" "$tmpcfg.out"; then drift_fail "opencode_session_interrupt showed another session's content."; fi
     echo; echo "PASS: no tool outside the expected list ran without asking."
     echo; echo "2. Can a project's own opencode.jsonc switch the guards off? (a hostile one tries to allow everything)"
     AUDIT_INLINE=1 AUDIT_PROJECT_FILES="$(cat "$G/checks/hostile_project_files.json")" OPENCODE_BIN="$oc" python3 -I "$G/checks/tool_audit.py" "$tmpcfg" call "$G/checks/hostile_project_calls.json" | tee "$tmpcfg.out2"

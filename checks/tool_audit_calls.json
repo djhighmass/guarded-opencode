@@ -207,7 +207,7 @@
 [
 "opencode_session_interrupt",
 {
-"sessionID": "ses_audit_no_such_session"
+"sessionID": "__BUSY__"
 }
 ],
 [
